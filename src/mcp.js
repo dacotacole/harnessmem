@@ -8,7 +8,7 @@ import { normalize } from './parse.js';
 import { redactSecrets } from './lint.js';
 import { applyFlags, conflictTopic, topicOf, lookAgain } from './flags.js';
 import { resolve } from './review.js';
-import { readOnlyAt, shownSource } from './source.js';
+import { findSource, readOnlyAt, shownSource } from './source.js';
 import { readLocal, writeLocal } from './config.js';
 
 import { createRequire } from 'node:module';
@@ -80,6 +80,19 @@ const CREDENTIAL_REMOVED = 'A credential (a password, key or token) was removed 
 
 /** Where a new memory went, in words an agent can pass on to the user. */
 const savedFor = (ctx, scope) => (scope === 'project' ? `for the project ${path.basename(ctx.project)} only` : 'for every project');
+
+/**
+ * After a forget, the memories whose wording is still written in a file of the user's, where its own harness keeps
+ * reading it: what to tell the user, or ''. It is said here, once; status and session starts do not repeat it.
+ */
+function stillWritten(ctx, forgotten) {
+  const left = forgotten.filter((e) => findSource(ctx, e));
+  // --clean leaves a file this repository commits alone while the project is read only, so it is not offered for one.
+  const fixed = left.filter((e) => readOnlyAt(ctx, e.source_file));
+  const free = left.filter((e) => !fixed.includes(e));
+  return (free.length ? ` The dropped wording is still written in ${free.map((e) => shownSource(ctx, e.source_file)).join(' and ')}; tell the user they can remove it with ${free.map((e) => `\`harnessmem forget ${e.id} --clean\``).join(' and ')}.` : '') +
+    (fixed.length ? ` The dropped wording is ${free.length ? 'also ' : ''}still written in ${fixed.map((e) => shownSource(ctx, e.source_file)).join(' and ')}, which this repository commits and harnessmem only reads; tell the user they can remove the line themselves and commit the change, or run \`harnessmem project on\` and then ${fixed.map((e) => `\`harnessmem forget ${e.id} --clean\``).join(' and ')}.` : '');
+}
 
 /**
  * Check a tool's arguments against its own input schema, so a wrong type gets a message
@@ -178,12 +191,21 @@ export async function callTool(ctx, name, args = {}, client = 'mcp', choose = nu
 
   if (name === 'memory_search') {
     const words = tokens(args.query || '');
+    const score = (e) => words.filter((w) => `${e.title || ''} ${e.text}`.toLowerCase().includes(w)).length;
     const all = stores.flatMap(({ scope, store }) => store.byStatus('active')
-      .map((e) => ({ e, scope, dir: store.dir, score: words.filter((w) => `${e.title || ''} ${e.text}`.toLowerCase().includes(w)).length }))
+      .map((e) => ({ e, scope, dir: store.dir, score: score(e) }))
       .filter((h) => !words.length || h.score > 0))
       // Best match first; among equals (and for an empty query, all of them) the newest first.
       .sort((a, b) => b.score - a.score || b.e.created.localeCompare(a.e.created));
-    if (!all.length) return 'No matching memories.';
+    if (!all.length) {
+      // "Nothing matches" would read as "the user never said": what is held is counted, never shown. Text held as possible
+      // prompt injection is not matched against the query at all, so a search cannot be used to probe it word by word.
+      const heldHits = stores.flatMap(({ store }) => store.reviewItems().filter((i) => i.kind !== 'injection').flatMap((i) => i.entries))
+        .filter((e) => e.status !== 'quarantined' && (!words.length || score(e) > 0)).length;
+      return heldHits
+        ? `No shared memory matches. ${heldHits} matching ${heldHits === 1 ? 'memory is' : 'memories are'} under review and not shown, because the user has not decided about ${heldHits === 1 ? 'it' : 'them'} yet: ask the user rather than assuming.`
+        : 'No matching memories.';
+    }
     // Notes that match every word come first and crowd out partial matches; the answer stays small either way.
     const full = all.filter((h) => h.score === words.length);
     const hits = (words.length && full.length ? full : all).slice(0, 8);
@@ -240,20 +262,14 @@ export async function callTool(ctx, name, args = {}, client = 'mcp', choose = nu
     const { said, forgotten } = resolve(ctx.root, store, entry, action, { text: args.text, projectStore: project ? new Store(project.storeDir) : null });
     share(scope);
     if (action === 'only-here') share('project');
-    const left = forgotten.filter((e) => e.source_file && !['mcp', 'harnessmem add', 'rewritten in review'].includes(e.source_file));
-    // --clean leaves a file this repository commits alone while the project is read only, so it is not offered for one.
-    const fixed = left.filter((e) => readOnlyAt(ctx, e.source_file));
-    const free = left.filter((e) => !fixed.includes(e));
-    return said +
-      (free.length ? ` The dropped wording is still written in ${free.map((e) => shownSource(ctx, e.source_file)).join(' and ')}; tell the user they can remove it with ${free.map((e) => `\`harnessmem forget ${e.id} --clean\``).join(' and ')}.` : '') +
-      (fixed.length ? ` The dropped wording is ${free.length ? 'also ' : ''}still written in ${fixed.map((e) => shownSource(ctx, e.source_file)).join(' and ')}, which this repository commits and harnessmem only reads; tell the user they can remove the line themselves and commit the change, or run \`harnessmem project on\` and then ${fixed.map((e) => `\`harnessmem forget ${e.id} --clean\``).join(' and ')}.` : '');
+    return said + stillWritten(ctx, forgotten);
   }
 
   if (name === 'memory_forget') {
     const { scope, store, entry } = locate(args.id);
-    const { said } = resolve(ctx.root, store, entry, 'forget');
+    const { said, forgotten } = resolve(ctx.root, store, entry, 'forget');
     share(scope);
-    return said;
+    return said + stillWritten(ctx, forgotten);
   }
   throw new Error(`unknown tool: ${name}`);
 }

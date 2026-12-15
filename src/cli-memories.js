@@ -6,7 +6,6 @@ import { MAIN, sessionSpace } from './accounts.js';
 import { resolve, heldWhy } from './review.js';
 import { period } from './tidy.js';
 import { findSource, describeSource, removeSource, shownSource, READ_ONLY_NOTE } from './source.js';
-import { readLocal, writeLocal } from './config.js';
 import { dim, oneLine, title, shownText, isPerson, undecidedHere, stores, findEntries, scoped, findEntry } from './cli-common.js';
 import { resync, printEntry } from './cli-output.js';
 
@@ -101,8 +100,6 @@ export async function settle(cmd, ctx, flags, rest, opts) {
     console.log(`Also forgot it for ${h.scope === 'user' ? 'all projects' : 'this project'}.`);
     resync(ctx, opts, h.scope);
   }
-  // Remembered on this machine, so its status and sessions do not report the forget as made elsewhere.
-  if (forgotten.length || others.length) writeLocal(ctx.root, 'forgotten', { ...readLocal(ctx.root, 'forgotten'), ...Object.fromEntries([...forgotten, ...others.map((h) => h.entry)].map((e) => [e.id, new Date().toISOString()])) });
   for (const e of forgotten) {
     const hit = findSource(ctx, e);
     if (!hit) continue;

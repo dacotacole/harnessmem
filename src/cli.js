@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { context, display } from './sync.js';
 import { sessionSpace } from './accounts.js';
 import { installT3, uninstallT3, settingsFile } from './t3.js';
+import { keptBin, running } from './hooks.js';
 import { failureReason } from './disk.js';
 import { watchHints } from './firstrun.js';
 import { HELP } from './cli-help.js';
@@ -89,8 +90,12 @@ async function run(cmd, ctx, flags, rest, opts) {
           console.log(`Would ${rest[1] === 'install' ? 'add harnessmem to' : 'remove harnessmem from'} T3 Code's MCP servers (${display(ctx, settingsFile(ctx.home, ctx.env))}).\n${dim('Dry run: nothing was saved or written.')}`);
           return 0;
         }
-        if (rest[1] === 'install') console.log(installT3(ctx.home, ctx.env));
-        else { const file = uninstallT3(ctx.home, ctx.env); console.log(file ? `Removed harnessmem from T3 Code's MCP servers (${file}).` : 'harnessmem is not in T3 Code\'s MCP servers.'); }
+        if (rest[1] === 'install') {
+          // Run through npx, T3 Code starts a copy kept on this machine, as the hooks do: npm may clear its cache.
+          let bin = running();
+          console.log(installT3(ctx.home, ctx.env, { bin: () => { try { bin = keptBin(ctx.root); } catch { /* the one running */ } return bin; } }));
+          if (bin !== running()) console.log(dim(`T3 Code runs a copy of this harnessmem kept in ${display(ctx, path.join(ctx.root, 'local', 'app'))}, so it keeps working when npm clears its cache.`));
+        } else { const file = uninstallT3(ctx.home, ctx.env); console.log(file ? `Removed harnessmem from T3 Code's MCP servers (${file}).` : 'harnessmem is not in T3 Code\'s MCP servers.'); }
         return 0;
       }
       // An agent signed in to one account only reaches that account's memories.

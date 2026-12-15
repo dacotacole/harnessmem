@@ -19,7 +19,7 @@ Everyday
                                (claude, codex, grok-build, antigravity)
 
 Review (held memories are not shared until you decide)
-  harnessmem review            Walk through what is held, one keypress each (--list just prints it)
+  harnessmem review            Walk through what is held, one answer each (--list just prints it)
   harnessmem keep <id>         This one is right; in a conflict the other one is forgotten (approve <id> is the same)
                                (--instead switches a conflict that was already settled to this side)
   harnessmem keep-both <id>    Both sides of a conflict are true; never flag the pair again
@@ -129,7 +129,7 @@ Memories pile up. Agents keep learning, a pinned memory is loaded whatever the b
 
 **You do not have to run anything.** With session hooks installed, when the checkup is due the agent in your next session is handed four of its questions, with the command that records each answer, and asks you at a natural pause in its own question pop-up (`AskUserQuestion` in Claude Code). Each answer names exactly what it does, such as "Load it only on demand, and delete it from ~/.claude/CLAUDE.md, line 3". The agent is told not to choose for you, and a memory you leave unanswered is asked about again two weeks later at the earliest. To go through more at once, ask any agent to run your harnessmem checkup: `harnessmem tidy` run by an agent hands it the next questions the same way.
 
-In a terminal, `harnessmem status` shows when it is due, and `harnessmem tidy` asks one keypress each, five at a time:
+In a terminal, `harnessmem status` shows when it is due, and `harnessmem tidy` asks about them five at a time, one typed answer each:
 
 ```console
 $ harnessmem status
@@ -201,4 +201,4 @@ Would remove:
 Your memories stay in ~/.harnessmem; delete that folder to remove them too. Notes branches published for cloud sessions stay on their repositories until you delete them.
 ```
 
-`harnessmem uninstall` takes its hooks out of each harness's settings and its block out of every file it wrote, on this machine, for your user-level files and every project it has synced, or that Claude Code or Codex lists in its own settings (so it still finds them after the store has been deleted). Your own text in those files is untouched, down to its line endings. A file harnessmem created, and that holds nothing else, is deleted, settings files included; a settings file that was there before gets back the bytes it had. Linked git worktrees of a synced project are included. If it cannot look in a project (a checkout that has moved or is gone), it says which ones and tells you to run `harnessmem uninstall` inside each. The store in `~/.harnessmem` is kept until you delete the folder, and so is a notes branch published for cloud sessions (`git push origin --delete harnessmem-notes` removes it). Lines you agreed to delete from your own files, in a review, a checkup or with `--clean`, are not put back.
+`harnessmem uninstall` takes its hooks out of each harness's settings and its block out of every file it wrote, on this machine, for your user-level files and every project it has synced, or that Claude Code or Codex lists in its own settings (so it still finds them after the store has been deleted). Your own text in those files is untouched, down to its line endings. A file harnessmem created, and that holds nothing else, is deleted, settings files included; a settings file that was there before gets back the bytes it had. Linked git worktrees of a synced project are included. If it cannot look in a project (a checkout that has moved or is gone), it says which ones and tells you to run `harnessmem uninstall` inside each. The copy of harnessmem kept in `~/.harnessmem/local/app` for hooks installed through `npx` is deleted too. The store in `~/.harnessmem` is kept until you delete the folder, and so is a notes branch published for cloud sessions (`git push origin --delete harnessmem-notes` removes it). Lines you agreed to delete from your own files, in a review, a checkup or with `--clean`, are not put back.

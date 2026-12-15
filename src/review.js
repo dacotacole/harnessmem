@@ -46,8 +46,25 @@ function wonOver(store, e) {
  * extra:  { text } for rewrite, { projectStore } for only-here, { instead } to switch a settled conflict, { now }
  * Returns { said, forgotten: [entries whose original line may still be in a file] }.
  * "resolved" means the flag led to a change; "dismissed" means the flag was wrong.
+ *
+ * Every forget made on this machine comes through here (a command, the review and checkup walks, the memory
+ * server), and is recorded as made here: whoever made it was told where its line is, so status and session
+ * starts do not report it later as forgotten on another machine (see forgottenElsewhere in sync.js).
  */
 export function resolve(root, store, entry, action, extra = {}) {
+  const result = decide(root, store, entry, action, extra);
+  forgottenHere(root, result.forgotten.filter((e) => e.status === 'forgotten'));
+  return result;
+}
+
+function forgottenHere(root, entries) {
+  if (!root || !entries.length) return;
+  const at = new Date().toISOString();
+  try { writeLocal(root, 'forgotten', { ...readLocal(root, 'forgotten'), ...Object.fromEntries(entries.map((e) => [e.id, at])) }); }
+  catch { /* not recorded: at worst the forget is later described as made elsewhere */ }
+}
+
+function decide(root, store, entry, action, extra) {
   const now = extra.now || new Date();
   const was = entry.status;
   const partner = entry.flag === 'conflict' ? store.entries.get(entry.flag_with) : null;
@@ -325,7 +342,7 @@ export function reviewPrompt(ctx, cmd = 'harnessmem', now = new Date(), format =
 }
 
 /**
- * Walk through everything waiting, one keypress each.
+ * Walk through everything waiting, one answer each.
  * io: { ask(question) -> Promise<string>, print(line) }
  * Returns how many items were settled.
  */
@@ -367,7 +384,7 @@ export async function walkReview(ctx, io, now = new Date()) {
           if (which !== '1' && which !== '2') continue;
           result = resolve(ctx.root, item.store, which === '1' ? a : b, 'only-here', { projectStore: new Store(projectScope.storeDir), now });
         } else if (item.kind === 'injection' && key === 'k') {
-          // Releasing held text takes the same typed confirmation as `harnessmem keep`, not one keypress.
+          // Releasing held text takes the same typed confirmation as `harnessmem keep`, not `k` alone.
           const yes = (await io.ask('   Share this with every agent? Type yes to confirm: ')).trim().toLowerCase();
           if (yes !== 'yes') { io.print('   Left as it is.'); break; }
           result = resolve(ctx.root, item.store, a, 'keep', { now });

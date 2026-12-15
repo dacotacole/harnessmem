@@ -194,34 +194,46 @@ function copySelf(dest) {
  * and the hook runs that, so it keeps working when npm's cache is cleared.
  */
 export function hookCommand(root) {
-  const bin = running();
-  if (!viaNpx(bin) || !root) return command();
-  const dest = path.join(root, 'local', 'app', VERSION);
+  if (!viaNpx(running()) || !root) return command();
   try {
-    copySelf(dest);
-    return runWith(path.join(dest, 'bin', 'harnessmem.js'));
+    return runWith(keptBin(root));
   } catch {
     return command(); // pinned to this version, at least
   }
 }
 
 /**
- * Remove the copies kept for npx installs (see hookCommand) that nothing runs any more: every version but this one
- * whose folder no harness's hook settings (nor T3 Code's MCP settings) name. `files` are those settings files.
- * Returns the versions removed.
+ * The harnessmem another program should start (a hook, T3 Code's MCP server): this one, or, run through npx, a copy
+ * of this version kept in the store's machine-local folder, since npm may clear its cache at any time. Throws when
+ * that copy cannot be made.
  */
-export function pruneCopies(root, files = []) {
+export function keptBin(root) {
+  const bin = running();
+  if (!viaNpx(bin) || !root) return bin;
+  const dest = path.join(root, 'local', 'app', VERSION);
+  copySelf(dest);
+  return path.join(dest, 'bin', 'harnessmem.js');
+}
+
+/**
+ * Remove the copies kept for npx installs (see keptBin) that nothing runs any more: every version but this one
+ * whose folder no harness's hook settings (nor T3 Code's MCP settings) name. `files` are those settings files.
+ * `all` takes this version's copy too (uninstall); `dryRun` only says which would go. Returns the versions removed.
+ */
+export function pruneCopies(root, files = [], { all = false, dryRun = false } = {}) {
   const app = path.join(root, 'local', 'app');
   let names = [];
   try { names = fs.readdirSync(app); } catch { return []; }
   const texts = files.map((f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } });
   // A folder being copied right now (`<version>.<pid>.tmp`) is another process's, and is left to it.
-  const unused = names.filter((name) => /^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$/.test(name) && !name.endsWith('.tmp') && name !== VERSION).filter((name) => {
+  const unused = names.filter((name) => /^\d+\.\d+\.\d+[0-9A-Za-z.+-]*$/.test(name) && !name.endsWith('.tmp') && (all || name !== VERSION)).filter((name) => {
     const dir = path.join(app, name);
     if (SELF === dir || SELF.startsWith(dir + path.sep)) return false; // the copy running now
     return !texts.some((t) => t.includes(dir + path.sep) || t.includes(JSON.stringify(dir + path.sep).slice(1, -1)));
   });
+  if (dryRun) return unused;
   for (const name of unused) { try { fs.rmSync(path.join(app, name), { recursive: true, force: true }); } catch { /* next time */ } }
+  if (all) { try { fs.rmdirSync(app); } catch { /* something is still in it */ } }
   return unused;
 }
 

@@ -30,15 +30,18 @@ const ours = (server) => !!server && [server.command, ...(Array.isArray(server.a
 // All at once, and through a symlink rather than over it (people keep settings in a dotfiles folder).
 const write = (file, data) => writeFileAtomic(file, JSON.stringify(data, null, 2) + '\n');
 
-/** Add harnessmem to T3 Code's MCP servers. Returns a sentence saying what happened; throws when it must not touch the file. */
-export function installT3(home, env = process.env, { node = process.execPath, bin = fs.realpathSync(process.argv[1]) } = {}) {
+/**
+ * Add harnessmem to T3 Code's MCP servers. Returns a sentence saying what happened; throws when it must not touch the file.
+ * `bin` is the harnessmem file the server runs, or a function that gives it, called only once the file may be changed.
+ */
+export function installT3(home, env = process.env, { node = process.execPath, bin = () => fs.realpathSync(process.argv[1]) } = {}) {
   const file = settingsFile(home, env);
   const { data, missing, error } = read(file);
   if (missing) throw new Error(`T3 Code's settings file (${file}) was not found; open T3 Code once so it exists, or it is not installed here`);
   if (error) throw new Error(`${file}: ${error}; fix it first, harnessmem will not overwrite it`);
   const servers = data.mcpServers && typeof data.mcpServers === 'object' && !Array.isArray(data.mcpServers) ? data.mcpServers : {};
   if (servers[NAME] && !ours(servers[NAME])) throw new Error(`T3 Code already has an MCP server called "${NAME}" that is not harnessmem's`);
-  const want = { command: node, args: [bin, 'mcp'] };
+  const want = { command: node, args: [typeof bin === 'function' ? bin() : bin, 'mcp'] };
   if (JSON.stringify(servers[NAME]) === JSON.stringify(want)) return `T3 Code already has harnessmem as an MCP server (${file}).`;
   write(file, { ...data, mcpServers: { ...servers, [NAME]: want } });
   return `Added harnessmem to T3 Code's MCP servers (${file}). T3 Code reads the file when it is saved; running threads pick it up the next time they start.`;

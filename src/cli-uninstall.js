@@ -4,10 +4,10 @@ import path from 'node:path';
 import { context, display, hidePath } from './sync.js';
 import { Store } from './store.js';
 import { claudeFiles, codexAccountFile, singleFiles } from './adapters.js';
-import { uninstallT3 } from './t3.js';
+import { uninstallT3, settingsFile } from './t3.js';
 import { readLocal } from './config.js';
 import { applyBlock, idOf } from './parse.js';
-import { uninstallHooks, uninstallPlan } from './hooks.js';
+import { uninstallHooks, uninstallPlan, pruneCopies, hookFiles } from './hooks.js';
 import { spawnGit } from './run.js';
 import { writeFileAtomic } from './disk.js';
 import { dim, yellow, plural, hookDirs } from './cli-common.js';
@@ -69,8 +69,10 @@ function uninstall(ctx, dryRun) {
     for (const [scope, f] of [...c.scopes.flatMap((s) => s.files.map((f) => [s, f])), ...unlisted.map((f) => [c.scopes[0], f])]) {
       if (f.mode === 'read' || !fs.existsSync(f.path)) continue;
       let real;
-      try { real = fs.realpathSync(f.path); } catch { continue; }
-      if (real !== f.path) linked.add(real);
+      let self; // the same file reached through its folder's real path: it differs only when the file itself is a link
+      try { real = fs.realpathSync(f.path); self = path.join(fs.realpathSync(path.dirname(f.path)), path.basename(f.path)); } catch { continue; }
+      // A link to the file, not a linked folder above it (macOS reaches /tmp and its temporary folders through one).
+      if (real !== self) linked.add(real);
       // What the store delivered to this file, as a sync knows it: a block that lost its end marker goes with its memories.
       const here = hidePath(display(c, f.path));
       let store = null;
@@ -92,10 +94,18 @@ function uninstall(ctx, dryRun) {
       else writeFileAtomic(real, after);
     } catch (err) { done.push(`${display(ctx, f.path)}: could not be changed (${err.message})`); }
   }
+  let t3 = '';
   try {
-    const t3 = uninstallT3(ctx.home, ctx.env, { dryRun });
+    t3 = uninstallT3(ctx.home, ctx.env, { dryRun });
     if (t3) done.push(`${display(ctx, t3)} (harnessmem removed from T3 Code's MCP servers)`);
   } catch { /* T3 Code's file is its own business */ }
+  // The copies of harnessmem kept for hooks and T3 Code installed through npx: with those taken out, nothing runs them.
+  // One that a settings file still names (one that could not be changed) stays. A dry run reads the files it would leave.
+  const settings = [...hookFiles(ctx.home, hookDirs(ctx, true)), settingsFile(ctx.home, ctx.env)];
+  const changing = new Set([...removed.map((r) => r.file), t3].filter(Boolean));
+  for (const version of pruneCopies(ctx.root, dryRun ? settings.filter((f) => !changing.has(f)) : settings, { all: true, dryRun })) {
+    done.push(`${display(ctx, path.join(ctx.root, 'local', 'app', version))} (the copy of harnessmem kept for hooks and T3 Code installed through npx)`);
+  }
   return done;
 }
 

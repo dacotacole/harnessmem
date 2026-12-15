@@ -19,7 +19,7 @@ Everyday
                                (claude, codex, grok-build, antigravity)
 
 Review (held memories are not shared until you decide)
-  harnessmem review            Walk through what is held, one keypress each (--list just prints it)
+  harnessmem review            Walk through what is held, one answer each (--list just prints it)
   harnessmem keep <id>         This one is right; in a conflict the other one is forgotten (approve <id> is the same)
                                (--instead switches a conflict that was already settled to this side)
   harnessmem keep-both <id>    Both sides of a conflict are true; never flag the pair again
