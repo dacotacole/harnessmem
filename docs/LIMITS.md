@@ -1,0 +1,16 @@
+[← harnessmem](../README.md)
+
+# What it does not do yet
+
+- The conflict check compares wording, not meaning. It catches short statements that choose different tools from one set (pnpm or npm, Jest or Vitest, tabs or spaces), the same statement affirmed in one place and negated in another, and, between two files, the same statement with a different number ("Indent with 2 spaces", "Indent with 4 spaces"). Anything subtler is caught only when an agent notices and reports it.
+- Two memories that say the same thing in different words are kept as two. There is no merge suggestion yet.
+- Claude Code keeps its notes per checkout. If you have two separate clones of one repository, they share one harnessmem store, and Claude Code in the second clone is briefed on the notes it wrote in the first. Worktrees of one checkout share their notes and are not briefed twice.
+- It syncs instructions and memories, not skills, commands or hooks.
+- Memories about one folder are loaded for the whole project, not only when working in that folder.
+- What counts as general advice, for the loading order and `harnessmem tidy`, is decided by a short list of signs (a path, a command, a number, a capitalized name, a well-known tool, "I" or "we", asking first), not by meaning. A memory that names a lowercase library the list does not know, such as zod written without backticks, can be suggested as general; tidy never changes anything without your keypress.
+- A change of model is noticed only when a harness's settings name the model. One that follows its harness's default changes unseen.
+- Codex's and Grok Build's own generated memories are not read (their on-disk formats are undocumented), only their instruction files.
+- Session hooks cover Claude Code, Codex, Grok Build and Antigravity. Only Claude Code's has been seen firing in a real session so far; the others pass `harnessmem hooks check` and follow each harness's documentation (see [HOOKS.md](HOOKS.md)). In a Grok Build or Antigravity session the hook may only see your user-level memory, not the project's.
+- Claude Code's account identity comes from a file whose layout Anthropic does not document; when it cannot be read, an account is told apart by its folder.
+- T3 Code is supported through the agents it runs, not as a harness of its own: its provider-instance settings are searched for account folders, not parsed.
+- Windows paths are untested.

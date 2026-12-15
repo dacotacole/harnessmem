@@ -1,0 +1,48 @@
+{
+  "name": "harnessmem-cli",
+  "version": "0.8.0",
+  "description": "One memory, every coding agent. Sync what your AI agents learn across harnesses, in plain Markdown you own.",
+  "type": "module",
+  "bin": {
+    "harnessmem": "bin/harnessmem.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "docs",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "prepublishOnly": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "ai",
+    "agents",
+    "memory",
+    "claude-code",
+    "codex",
+    "cursor",
+    "grok-build",
+    "antigravity",
+    "gemini",
+    "agents-md",
+    "mcp",
+    "cli"
+  ],
+  "license": "MIT",
+  "author": "DaCota Cole",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dacotacole/harnessmem.git"
+  },
+  "homepage": "https://github.com/dacotacole/harnessmem#readme",
+  "bugs": {
+    "url": "https://github.com/dacotacole/harnessmem/issues"
+  }
+}

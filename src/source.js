@@ -1,0 +1,111 @@
+// A memory that loses in review is withdrawn from every block harnessmem writes, but the
+// text that first taught it still sits in some harness's own file. These helpers find
+// it so a person can choose to delete it. harnessmem never does this unasked, and never in a
+// file it may not write: a repository's committed files, while that project is read only.
+import fs from 'node:fs';
+import path from 'node:path';
+import { idOf, parseItems, stripFrontmatter } from './parse.js';
+import { writeFileAtomic } from './disk.js';
+import { readLocal, writesProject } from './config.js';
+import { spawnGit } from './run.js';
+
+function resolvePath(ctx, shown) {
+  if (!shown || shown === 'mcp' || !/[\\/.]/.test(shown)) return null;
+  // A folder recorded by a hash, so that its real name stays on this machine (see syncScope).
+  const real = readLocal(ctx.root, 'sources')[shown];
+  if (real) shown = real;
+  if (shown.startsWith('~/')) return path.join(ctx.home, shown.slice(2));
+  if (path.isAbsolute(shown)) return shown;
+  return ctx.project ? path.join(ctx.project, shown) : null;
+}
+
+/**
+ * A file as the store records it, as the person on this machine should see it: a Claude Code project memory folder
+ * recorded by a hash (see hidePath in sync.js) is named by its real path, which this machine keeps in its local
+ * state. Only for showing: the hash is what is stored, and what travels.
+ */
+export function shownSource(ctx, recorded) {
+  if (!recorded || !/(^|\/)projects\/[0-9a-f]{8}\/memory(\/|$)/.test(recorded)) return recorded;
+  try { return readLocal(ctx.root, 'sources')[recorded] || recorded; } catch { return recorded; }
+}
+
+/**
+ * Is this a file of the current project that harnessmem only reads? Files a repository shares through git
+ * (anything it does not ignore, as a sync decides) are left alone until the project is switched on
+ * (`harnessmem project on`, or write_project_files). Deleting a line there is writing there.
+ */
+function readOnlyFile(ctx, file) {
+  if (!file || !ctx.project || !path.resolve(file).startsWith(ctx.project + path.sep)) return false;
+  const scope = ctx.scopes.find((s) => s.name === 'project');
+  if (writesProject(ctx.config, scope && scope.key)) return false;
+  if (!fs.existsSync(path.join(ctx.project, '.git'))) return false; // not shared through git at all
+  return spawnGit(['-C', ctx.project, 'check-ignore', '-q', file], { stdio: 'ignore' }).status !== 0;
+}
+
+/** The same, for a file as the store records it (~/…, or relative to the project). */
+export const readOnlyAt = (ctx, shown) => readOnlyFile(ctx, resolvePath(ctx, shown));
+
+/** Why a line in such a file stays, and what the user can do instead. */
+export const READ_ONLY_NOTE = 'That file is committed to this repository, and harnessmem only reads this project\'s committed files, so it leaves the line alone (with --clean too). To remove it, edit the file and commit the change the way the team does, or run `harnessmem project on` to let harnessmem write there.';
+
+/**
+ * Where a memory sits in the file it came from, or null.
+ *   { file, kind: 'lines', start, end, text }  part of a file (any number of lines)
+ *   { file, kind: 'file', text, index }        the whole file is this one memory; `index`
+ *                                              is a line in a sibling MEMORY.md that links to it
+ * `readOnly` is true when the file is one harnessmem may not write (see readOnlyFile): it is not deleted there.
+ */
+export function findSource(ctx, entry) {
+  const file = resolvePath(ctx, entry.source_file);
+  if (!file) return null;
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  // A file with frontmatter whose whole body is this memory (a rule file, or a memory
+  // file a harness wrote itself) goes as a file; removing only the body would leave a husk.
+  const whole = stripFrontmatter(raw).trim();
+  if (whole !== raw.trim() && idOf(whole) === entry.id) {
+    let index = null;
+    const indexFile = path.join(path.dirname(file), 'MEMORY.md');
+    try {
+      const lines = fs.readFileSync(indexFile, 'utf8').split('\n');
+      const n = lines.findIndex((l) => l.includes(`(${path.basename(file)})`));
+      if (n !== -1) index = { file: indexFile, line: n, text: lines[n] };
+    } catch { /* no index beside it */ }
+    return { file, shown: shownSource(ctx, entry.source_file), kind: 'file', text: whole, index, readOnly: readOnlyFile(ctx, file) };
+  }
+  const item = parseItems(raw).find((it) => idOf(it.text) === entry.id);
+  if (item) {
+    return { file, shown: shownSource(ctx, entry.source_file), kind: 'lines', start: item.start, end: item.end, text: raw.split(/\r?\n/).slice(item.start, item.end + 1).join('\n'), readOnly: readOnlyFile(ctx, file) };
+  }
+  return null;
+}
+
+/** A short description for the question "delete this too?". */
+export function describeSource(entry, hit) {
+  const where = hit.shown || entry.source_file;
+  if (hit.kind === 'file') return `${where} (the whole file is this memory${hit.index ? ', plus its line in MEMORY.md' : ''})`;
+  return hit.start === hit.end ? `${where}, line ${hit.start + 1}` : `${where}, lines ${hit.start + 1} to ${hit.end + 1}`;
+}
+
+/** Delete it. Looks the memory up again first, so a file that changed meanwhile, or one harnessmem may not write, is left alone. */
+export function removeSource(ctx, entry) {
+  const hit = findSource(ctx, entry);
+  if (!hit || hit.readOnly) return false;
+  if (hit.kind === 'file') {
+    fs.rmSync(hit.file);
+    if (hit.index) {
+      const lines = fs.readFileSync(hit.index.file, 'utf8').split('\n');
+      if (lines[hit.index.line] === hit.index.text) {
+        lines.splice(hit.index.line, 1);
+        writeFileAtomic(hit.index.file, lines.join('\n'));
+      }
+    }
+    return true;
+  }
+  const lines = fs.readFileSync(hit.file, 'utf8').split('\n');
+  lines.splice(hit.start, hit.end - hit.start + 1);
+  // Do not leave a double blank line where the memory was.
+  if (hit.start > 0 && hit.start < lines.length && lines[hit.start - 1].trim() === '' && lines[hit.start].trim() === '') lines.splice(hit.start, 1);
+  writeFileAtomic(hit.file, lines.join('\n'));
+  return true;
+}
