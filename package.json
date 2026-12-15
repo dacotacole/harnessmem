@@ -1,6 +1,6 @@
 {
   "name": "harnessmem-cli",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "One memory, every coding agent. Sync what your AI agents learn across harnesses, in plain Markdown you own.",
   "type": "module",
   "bin": {

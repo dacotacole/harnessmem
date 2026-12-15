@@ -9,6 +9,7 @@ import { writeLocal } from './config.js';
 import { HARNESSES } from './adapters.js';
 import { START, END } from './parse.js';
 import { running, viaNpx, PACKAGE } from './hooks.js';
+import { COMMANDS } from './cli-args.js';
 
 const DAY = 24 * 3600 * 1000;
 
@@ -102,8 +103,9 @@ function onPath(env) {
   }));
 }
 
-// A hint that names a command: `harnessmem review`, "run harnessmem again". Not a path (~/.harnessmem) or "npx harnessmem".
-const NAMES_COMMAND = /(?:^|[^\w./@-])(?<!npx )harnessmem(?: (?:[a-z][a-z-]+|--?[a-z]|<|")|`| again)/m;
+// A hint that names a command: `harnessmem review`, "run harnessmem again". Not a path (~/.harnessmem), "npx harnessmem",
+// or a sentence about harnessmem ("Added harnessmem to T3 Code's MCP servers"): the word after it must be a command.
+const NAMES_COMMAND = new RegExp(`(?:^|[^\\w./@-])(?<!npx )harnessmem(?: (?:(?:${COMMANDS.join('|')})(?![\\w-])|--?[a-z]|<|")|\`| again)`, 'm');
 const ANSI = /\x1b\[[0-9;]*m/g;
 
 export const NPX_LINE = `The commands shown are written as \`harnessmem …\`; run through npx, as here, they are \`npx ${PACKAGE} …\`. \`npm install -g ${PACKAGE}\` installs it, so that \`harnessmem\` works on its own.`;

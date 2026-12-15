@@ -84,6 +84,48 @@ test('hooks installed through npx run a kept copy of that version: no registry, 
   assert.equal(startCommand(s), cmd);
 });
 
+test('T3 Code\'s MCP server added through npx runs a kept copy of that version, so it survives a cleared npm cache', () => {
+  if (process.platform === 'win32') return;
+  const s = home({ '.claude/.keep': '', '.t3/userdata/settings.json': '{}\n' });
+  const cache = path.join(s.home, '.npm', '_npx', '0123abcd');
+  const npxBin = copyTo(path.join(cache, 'node_modules', 'harnessmem-cli'));
+  const out = spawnSync(process.execPath, [npxBin, 'mcp', 'install', 't3'], { encoding: 'utf8', env: s.env, cwd: s.home });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /Added harnessmem to T3 Code's MCP servers/);
+  const server = JSON.parse(s.read('.t3/userdata/settings.json')).mcpServers.harnessmem;
+  assert.ok(!JSON.stringify(server).includes(cache), 'nothing in npm\'s cache is named');
+  assert.deepEqual(server.args, [path.join(s.home, '.harnessmem', 'local', 'app', VERSION, 'bin', 'harnessmem.js'), 'mcp']);
+  fs.rmSync(path.join(s.home, '.npm'), { recursive: true, force: true }); // npm's cache cleared
+  const r = spawnSync(server.command, server.args, {
+    encoding: 'utf8', cwd: s.home, timeout: 20000, env: { PATH: '/usr/bin:/bin', HOME: s.home, HARNESSMEM_HOME_DIR: s.home },
+    input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't3' } } })}\n`,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout.split('\n')[0]).result.serverInfo.version, VERSION);
+});
+
+test('uninstall removes the copies of harnessmem kept for hooks installed through npx, and says so, dry run included', () => {
+  if (process.platform === 'win32') return;
+  const s = home({ '.claude/CLAUDE.md': '- Use pnpm for installs.\n', '.t3/userdata/settings.json': '{}\n' });
+  const npxBin = copyTo(path.join(s.home, '.npm', '_npx', '0123abcd', 'node_modules', 'harnessmem-cli'));
+  const npx = (args) => spawnSync(process.execPath, [npxBin, ...args], { encoding: 'utf8', env: s.env, cwd: s.home });
+  for (const args of [['sync'], ['hooks', 'install'], ['mcp', 'install', 't3']]) assert.equal(npx(args).status, 0, args.join(' '));
+  const kept = path.join('.harnessmem', 'local', 'app', VERSION);
+  assert.ok(s.has(path.join(kept, 'bin', 'harnessmem.js')));
+  const dry = npx(['uninstall', '--dry-run']);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, new RegExp(`^Would remove:[\\s\\S]*~/\\.harnessmem/local/app/${VERSION.replace(/\./g, '\\.')} \\(the copy of harnessmem kept for hooks and T3 Code installed through npx\\)`, 'm'));
+  assert.ok(s.has(path.join(kept, 'bin', 'harnessmem.js')), 'a dry run deletes nothing');
+  const out = npx(['uninstall']);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, new RegExp(`^Removed:[\\s\\S]*~/\\.harnessmem/local/app/${VERSION.replace(/\./g, '\\.')} \\(the copy of harnessmem kept for hooks and T3 Code installed through npx\\)`, 'm'));
+  assert.ok(!s.has(kept));
+  assert.ok(!s.has('.claude/settings.json'));
+  assert.equal(JSON.parse(s.read('.t3/userdata/settings.json')).mcpServers, undefined);
+  assert.ok(fs.readdirSync(path.join(s.home, '.harnessmem', 'user')).some((n) => n.endsWith('.md')), 'the memories stay');
+  assert.match(out.stdout, /Your memories stay in ~\/\.harnessmem/);
+});
+
 test('only an older version, or a shape no version writes now, counts as out of date', () => {
   const s = home({ '.claude/.keep': '' });
   const write = (command) => s.write('.claude/settings.json', JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: `${command} hook start --format claude` }] }] } }));

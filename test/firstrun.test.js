@@ -137,6 +137,14 @@ test('run through npx with no harnessmem installed, a command that names command
   assert.equal(typo.status, 1);
   assert.equal(count(typo.stderr, NPX_LINE), 1);
   assert.equal(count(npx(['--version']).stdout, NPX_LINE), 0);
+  // A sentence about harnessmem is not a command: "Added harnessmem to …", "Removed harnessmem from …".
+  s.write('.t3/userdata/settings.json', '{}\n');
+  for (const [args, said] of [[['mcp', 'install', 't3'], /^Added harnessmem to T3 Code's MCP servers/], [['mcp', 'uninstall', 't3'], /^Removed harnessmem from T3 Code's MCP servers/]]) {
+    const out = npx(args);
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, said);
+    assert.equal(count(out.stdout, NPX_LINE), 0, args.join(' '));
+  }
   // Not through npx, nothing is added.
   assert.equal(count(s.run(['status'], { vars: NO_AGENT }).stdout, NPX_LINE), 0);
 });

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.1
+
+### Fixed
+
+- **A forget made on this machine was reported as made on another one.** After you settled a conflict in `harnessmem review` or the checkup and kept your own line, or an agent settled or forgot a memory through the memory server, `status` and every session start said it "was forgotten on another machine". Every forget made here is now recorded as made here. A store without a remote stops saying it by itself; with a remote, `harnessmem forget <id>` (without `--clean`) ends an old notice and keeps your line.
+- **The memory server's search said "No matching memories."** when the only matches were held for review, as a conflict is. It now says how many matching memories are under review and tells the agent to ask you.
+- **`mcp install t3` run through `npx` pointed T3 Code at npm's cache**, so its memory server stopped starting once npm cleared it. It now runs the copy kept in `~/.harnessmem/local/app`, as the hooks do. If you added it this way, run `npx harnessmem-cli mcp install t3` again.
+- **`uninstall` kept an empty file it had created** when the home folder was reached through a symlink, as macOS's temporary folders are. It now keeps an emptied file only when a symlink points to it.
+- **`uninstall` left the copy of harnessmem kept for hooks installed through `npx`.** It now deletes it, and lists it, `--dry-run` included. Your memories stay.
+- **Run through `npx`, a sentence that only mentioned harnessmem** ("Added harnessmem to T3 Code's MCP servers") was followed by the line on how to type commands. That line now follows only output that names a command.
+
 ## 0.8.0
 
 The first public release. The notes below are for anyone who ran an earlier, private build; if this is your first install, start with the [README](README.md).

@@ -1,13 +1,13 @@
 // The checkup. Memories pile up: agents keep learning, a pin is loaded whatever the budget, and what
 // was set aside on demand is kept in case. Models also keep getting better at what once had to be
 // said ("write clean code", "handle errors"). So every so often (90 days by default) harnessmem asks a
-// person to go through what may no longer earn its place, one keypress each:
+// person to go through what may no longer earn its place, one answer each:
 //   pinned   loaded into every conversation whatever the budget, and not confirmed for a while;
 //   general  loaded, but reads like general advice a current model may already follow;
 //   unused   loaded by no agent (on demand, or beyond every harness's budget) and not looked up for a while.
 // Nothing here decides on its own and nothing is held back: it only asks. While a checkup is due, a
 // session's agent is given a few of the questions to put to the user in its own question prompt (each
-// at most every two weeks), and `harnessmem tidy` asks the rest: in a terminal one keypress each, or
+// at most every two weeks), and `harnessmem tidy` asks the rest: in a terminal one answer each, or
 // through an agent the same way as at session start.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -263,7 +263,7 @@ const KEYS = {
 };
 
 /**
- * Walk through the checkup a few at a time, one keypress each, and record that it was done.
+ * Walk through the checkup a few at a time, one answer each, and record that it was done.
  * io: { ask(question) -> Promise<string>, print(line) }
  * Returns { kept, onDemand, pinned, unpinned, loaded, forgotten, scopes } (scopes: the scope names that changed).
  */

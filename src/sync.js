@@ -770,9 +770,12 @@ function syncUnlocked(ctx, opts) {
 /**
  * Memories forgotten on another machine whose text is still written in a file here, so a harness on
  * this machine keeps reading them: [{ entry, file, harness }]. A forget made on this machine has
- * already said where the text is, and is not repeated.
+ * already said where the text is, and is not repeated (resolve in review.js records it as made here).
  */
 export function forgottenElsewhere(ctx, reports) {
+  // Only the store's git remote brings in what another machine decided. A store that has never had one holds
+  // only forgets made here, including those 0.8.0 did not record as made here (its review, checkup and memory server).
+  if (!git.isRepo(ctx.root)) return [];
   const here = readLocal(ctx.root, 'forgotten');
   return reports.flatMap((r) => r.stillWritten || []).filter((w) => !here[w.entry.id]);
 }

@@ -4,7 +4,7 @@
 
 You taught Claude Code to use pnpm on Monday. On Tuesday you open Codex and it reaches for npm. Every harness keeps its own guidance and memory, in its own files, and none of them talk to each other. harnessmem reads those files, notices when they disagree, and gives each harness the rules it is missing, in its own format. So one vendor's agent is shown what another vendor's agent noted: that is what it is for.
 
-<p align="center"><img src="docs/demo.svg" alt="Terminal recording: harnessmem finds that Claude Code says pnpm and Codex says npm, holds both back, and asks which is right; one keypress settles it." width="860"></p>
+<p align="center"><img src="docs/demo.svg" alt="Terminal recording: harnessmem finds that Claude Code says pnpm and Codex says npm, holds both back, and asks which is right; one answer settles it." width="860"></p>
 
 ## Try it
 
@@ -44,7 +44,7 @@ Every file it reads and writes for each harness is in [docs/HARNESSES.md](docs/H
 - **A briefing at session start.** With hooks installed, each agent is told, when a session starts, what your other agents noted privately about this project, such as Claude Code's own auto-memory. Nothing is written into the repository.
 - **Conflicts held back from every agent.** When "Use pnpm" meets "Use npm", both are taken out of every harness's block until you decide, and agents are told the topic is open so they ask instead of guessing.
 - **A line budget.** Each harness gets at most 40 lines (a long line counts as several), filled first with pins, corrections and what only you know: your tools, paths and commands. The rest is not loaded, and stays one search away.
-- **Questions where you already are.** With hooks installed, the agent puts conflicts and the 90-day memory checkup to you in its own question pop-up, and runs the command that records your answer. That needs a hook that runs, and only Claude Code's has been seen running in a real session so far. Without one, `harnessmem review` and `harnessmem tidy` ask you one keypress each.
+- **Questions where you already are.** With hooks installed, the agent puts conflicts and the 90-day memory checkup to you in its own question pop-up, and runs the command that records your answer. That needs a hook that runs, and only Claude Code's has been seen running in a real session so far. Without one, `harnessmem review` and `harnessmem tidy` ask you in the terminal: type a number or letter and press Enter.
 
 Several accounts, a git remote between machines, cloud sessions, the MCP server and T3 Code do nothing until you turn them on.
 
