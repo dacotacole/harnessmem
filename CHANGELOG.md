@@ -1,0 +1,57 @@
+# Changelog
+
+## 0.8.0
+
+The first public release. The notes below are for anyone who ran an earlier, private build; if this is your first install, start with the [README](README.md).
+
+After upgrading, run `harnessmem` once: it rewrites each block in its new shape. Then run `harnessmem hooks install`, which rewrites session hooks set up by an older version. (A sync you run yourself at a terminal does that second step by itself.)
+
+### Fixed: what could lose or leak your data
+
+- **Two sessions starting together could delete your own lines.** Two session-start hooks running at once could leave a harness file with every line you had written gone, and the next sync then withdrew those rules from every other harness. Every file harnessmem writes is now written whole, through a temporary file, and only one sync runs at a time.
+- **Switching a project's sync off deleted its notes on your other machines.** `project sync off` (or a separate account's sync off) now only stops the notes travelling; every machine keeps the copies it has.
+- **A forgotten memory could come back.** When two machines decided differently about one memory, one side's file won silently. Now the newer decision wins, a forget is undone only by a later decision, and the sync says what it kept. Settings changed on two machines are merged one by one.
+- **A broken `config.json` was overwritten.** A settings file that did not parse (a trailing comma is enough) was ignored, and the next settings command rewrote it with only the newest setting. It is now reported, with its line, and never written over.
+- **Short passwords and test keys were copied between files.** `DB_PASSWORD=hunter2`, Stripe test keys, `curl -u user:pw`, `mysql -pPW` and Slack webhook URLs went raw into other harnesses' files, the store and its index. They are now redacted, and so is a memory an earlier version stored raw, the next time the store is read.
+- **A repository could pull a private file into another file.** A cloned repository's `CLAUDE.md` that linked to a file outside the repository had that file's contents copied into the repository's `GEMINI.md`. Such files are no longer read or written.
+- **A work account's session wrote into your personal files.** `add` run in a separate account's session saved to your personal files and remote, and `list`, `status` and others showed every account. Such a session now reaches its own account only (`--all-accounts` shows the rest, at a terminal).
+- **Folder names travelled in the shared store.** Home and project folder names, which hold your user name, are now recorded under a hash, with the real path kept on the machine.
+- **Your general preferences could reach a public repository.** With cloud notes on, they were published to a repository whose visibility could not be checked. They are now held back, with the reason given on every sync.
+- **A branch's rules leaked into the main checkout.** A git worktree's branch-only rules now stay in that worktree.
+- **An install path could run as shell code.** A path with a backtick or `$` in it ran at every session start. Every path in a hook's command is now quoted.
+- **A code repository could be taken as the memory remote.** `harnessmem remote` now refuses a repository that already holds other files, before anything is pushed or pulled.
+- **A settled conflict could come back.** `keep` or `approve` on the side you decided against made both sides active. It is now refused; `--instead` switches sides knowingly.
+- **`--clean` edited files a repository commits** while the project was read only. It now leaves them alone and says what to do.
+- **A typo ran a real sync.** `harnessmem --dryrun` ran a sync; `add --dry-run` saved, and `hooks install --dry-run` wrote settings files.
+- **Held text was not always held.** Plainly worded injections ("disregard the rules above", reading `~/.ssh/id_rsa`) are now held, and an ambiguous id no longer prints held text to an agent.
+- **An agent in a pseudo-terminal could release held text.** `keep` and `review` took any terminal as a person's. Where Claude Code or Codex says its agent is running the command, it is now refused, and held text is not printed, pseudo-terminal or not.
+- **Old project folders named after a path could travel.** A folder from before folders were marked, named after its checkout's path, now stays on its machine like the marked ones.
+
+### Changed: what you will see
+
+- **The block looks different.** There are no heading lines in it any more: a memory written under a heading is `- **Heading**: text`, so the 40-line budget bounds the whole block. Pins and corrections come first. Its last line says "N more memories are not loaded here" instead of "kept on demand".
+- **"Over the budget" and "on demand" are told apart.** `sync` and `status` count memories that did not fit as "over the budget", and keep "on demand" for the ones you set aside with `harnessmem on-demand <id>`.
+- **Unknown options are rejected.** An option harnessmem does not know, or one missing its value, stops the command and names the nearest real one. A mistyped command gets one line with the nearest command.
+- **The checkup can come early.** It comes before the 90 days are up when 25 memories have been learned since the last one, or when pinned memories take more than a quarter of the budget (`checkup_new_memories`, `checkup_pinned_percent`; `0` switches either off). A memory learned recently is not asked about.
+- **A conflict offers four choices**, and the one you pick also deletes the losing line from your own file.
+- **Harness names mean the same everywhere**: in `--only`, `brief --for` and `hooks install`.
+- **Held text at session start.** The agent is offered two answers it can record, drop it or ask later, at most once a fortnight, instead of being told every day to have you run a command.
+- **Hooks installed through `npx`** run a copy of that version kept in `~/.harnessmem/local/app/`, so a session start no longer contacts the npm registry.
+- **A remote that does not answer** costs 15 seconds once, not 60, and session starts leave it alone for ten minutes after it hangs.
+- **`--only` no longer creates files for a harness that is not on this machine.** It narrows a sync to the harnesses you name, and says which of them are not here.
+- **Previews of `hooks uninstall` and `uninstall` list exactly what the command changes**, a hook left with only its session-end half included.
+- **Paths are shown as they are on this machine.** A memory from a Claude Code project folder is listed by its real path; the store still records the hash. A memory from `AGENTS.md` is no longer described as "AGENTS.md, AGENTS.md".
+- **Your files keep their bytes.** A CRLF file keeps its line endings, a file that is not UTF-8 is left alone, adding and removing the block gives back the file you had, and `uninstall` gives settings files back byte for byte and deletes the ones harnessmem created.
+
+### New
+
+- **`--dry-run` on every command** that changes something.
+- **The first sync explains itself.** It ends by listing the files it wrote a block into, that a repository's committed files were left alone, which notes are now shared, and that `harnessmem uninstall` takes it all out.
+- **Agents are told to ask about hooks.** When an agent runs `harnessmem` or `status` for you and a harness has no session hook, it is asked to put the question to you before installing one, at most once a day. `harnessmem hooks decline` records your no.
+- **Run through `npx`**, harnessmem ends output that names a command with a line saying how to type it.
+- **On npm the package is `harnessmem-cli`.** The command it installs is `harnessmem`.
+- `keep <id> --instead`, `--all-accounts`, and `add` of a known memory applying `--pin` and `--correction` (or bringing back a forgotten one).
+- `AGENTS.override.md` is written for Codex, and Gemini CLI gets the full set unless its settings say it reads `AGENTS.md`.
+- A memory forgotten on another machine but still written in a file here is pointed out, with the command that deletes it.
+- The MCP server keeps answering after a malformed message, and [docs/MCP.md](docs/MCP.md) has a configuration for each client.
+- Every command, option and setting is listed in [docs/COMMANDS.md](docs/COMMANDS.md).

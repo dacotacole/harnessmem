@@ -1,0 +1,262 @@
+// Where each harness keeps its memory on disk. Paths checked against each
+// harness's documentation in December 2026; see docs/HARNESSES.md.
+//
+// mode:  'block'  harnessmem reads the file and maintains one marked block inside it
+//        'owned'  harnessmem owns the whole file (for harnesses that load a rules directory)
+//        'read'   harnessmem only reads it
+// whole: when the path is a directory, each file in it is one memory
+//        (otherwise one memory per bullet or paragraph)
+// personal: private to this user, so not written into files a team shares
+//        through git unless asked (--share)
+// detect: harnessmem creates the file when one of these paths exists (the harness is installed)
+// fallback: when the file is missing the harness reads this one instead, so
+//        creating the file would hide the fallback's content from it; harnessmem leaves it alone
+// readsAgentsMd: the harness also loads AGENTS.md, so anything there is already known to it
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const HARNESSES = {
+  'claude-code': 'Claude Code',
+  'agents-md': 'AGENTS.md',
+  codex: 'Codex',
+  opencode: 'opencode',
+  gemini: 'Gemini CLI / Antigravity',
+  // The Cursor app is now Grok Build; its files are still under .cursor.
+  cursor: 'Grok Build (Cursor)',
+  copilot: 'GitHub Copilot',
+  windsurf: 'Windsurf / Devin Desktop',
+  grok: 'Grok Build terminal',
+  cline: 'Cline',
+  extra: 'Extra source',
+  'ai-memory': 'ai-memory',
+  cloud: 'a cloud session',
+};
+
+/**
+ * Other names people use for a harness. Every command that takes a harness name (--only, brief --for,
+ * hooks install) reads names through this one table, so a name means the same thing everywhere.
+ * `grok` is the Grok Build terminal, as in HARNESSES; the Grok Build app (once Cursor) is `grok-build`.
+ */
+export const HARNESS_ALIASES = { claude: 'claude-code', 'grok-build': 'cursor', 'grok-app': 'cursor', 'grok-terminal': 'grok', antigravity: 'gemini' };
+
+/** The harnesses harnessmem writes to. The rest (Cline, extra sources, ai-memory, cloud sessions) are only read. */
+export const WRITTEN = ['claude-code', 'agents-md', 'codex', 'opencode', 'gemini', 'cursor', 'copilot', 'windsurf', 'grok'];
+
+/** A harness's id from any name people use for it, or null. */
+export function harnessId(name) {
+  const n = String(name || '').trim().toLowerCase();
+  return HARNESSES[n] ? n : HARNESS_ALIASES[n] || null;
+}
+
+/** Claude Code names a project's folder after its path, with every non-alphanumeric as "-". */
+export const slug = (p) => p.replace(/[^A-Za-z0-9]/g, '-');
+
+/**
+ * A linked worktree's .git is a file that points into the main checkout's .git.
+ * Returns the folder holding the repository's shared git data and the main checkout it
+ * belongs to, so a worktree is the same project as the checkout it was made from.
+ */
+export function repository(project) {
+  const dot = path.join(project, '.git');
+  const plain = { gitDir: dot, main: project };
+  try {
+    if (fs.statSync(dot).isDirectory()) return plain;
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dot, 'utf8'));
+    if (!m) return plain;
+    const own = path.resolve(project, m[1].trim());
+    let common = own; // a submodule has no commondir: its git data is its own
+    try { common = path.resolve(own, fs.readFileSync(path.join(own, 'commondir'), 'utf8').trim()); } catch { /* not a worktree */ }
+    return { gitDir: common, main: common !== own && path.basename(common) === '.git' ? path.dirname(common) : project };
+  } catch { return plain; }
+}
+
+/** The main checkout a git worktree belongs to (or the folder itself when it is not a worktree). */
+export const mainCheckout = (project) => repository(project).main;
+
+/** The linked worktrees of a main checkout that git still knows about, by path. */
+export function worktreesOf(project) {
+  const dir = path.join(repository(project).gitDir, 'worktrees');
+  const found = [];
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return found; }
+  for (const name of names) {
+    try { found.push(path.dirname(fs.readFileSync(path.join(dir, name, 'gitdir'), 'utf8').trim())); } catch { /* half-removed */ }
+  }
+  return found;
+}
+
+/** The repository's origin, normalised (host/path, lower case, no scheme, user or .git), or '' when it has none. */
+export function originUrl(project) {
+  try {
+    const cfg = fs.readFileSync(path.join(repository(project).gitDir, 'config'), 'utf8'); // a worktree shares its main checkout's remote
+    const m = /\[remote "origin"\][^[]*?\burl\s*=\s*(\S+)/.exec(cfg);
+    if (m) return m[1].replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]*@/, '').replace(/\.git$/, '').replace(':', '/').toLowerCase();
+  } catch { /* no git config */ }
+  return '';
+}
+
+/** What a project is, exactly: its origin when it has one, otherwise its main checkout's path. */
+export const projectIdentity = (project) => (originUrl(project) ? `url:${originUrl(project)}` : `path:${mainCheckout(project)}`);
+
+/**
+ * The readable name of a project's store folder: its git remote when there is one, so the
+ * same repository on two machines shares its memories; otherwise its path. Two different
+ * projects can share this name (acme/web-app and acme-web/app); the store keeps them apart
+ * with a marker file (see resolveProject in sync.js).
+ */
+export function projectKey(project) {
+  const url = originUrl(project);
+  return url ? slug(url).replace(/^-+|-+$/g, '') : slug(mainCheckout(project));
+}
+
+const FAMILY_BASE = { 'claude-code': '.claude', codex: '.codex' };
+
+const CURSOR_HEADER = '---\ndescription: Shared memory synced from other coding agents by harnessmem\nalwaysApply: true\n---\n';
+const ALWAYS_ON_HEADER = '---\ntrigger: always_on\n---\n';
+
+/** Codex prefers AGENTS.override.md over AGENTS.md when both exist. */
+const codexFile = (dir) => {
+  const override = path.join(dir, 'AGENTS.override.md');
+  return fs.existsSync(override) ? override : path.join(dir, 'AGENTS.md');
+};
+
+/**
+ * ai-memory (github.com/akitaonrails/ai-memory) keeps a cross-project profile, "how this
+ * person usually works", as one Markdown file per entry in `profile/` folders under
+ * <data_dir>/wiki/. Those map onto user-level memory, so they are read (never written).
+ * Its per-project session pages are left alone: they are summaries, not rules.
+ */
+function aiMemoryProfiles(home, setting = 'auto') {
+  if (!setting) return [];
+  const dataDir = setting === 'auto' ? path.join(home, '.local', 'share', 'ai-memory')
+    : setting.startsWith('~/') ? path.join(home, setting.slice(2)) : setting;
+  const found = [];
+  const walk = (dir, depth) => {
+    let names = [];
+    try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const d of names) {
+      if (!d.isDirectory() || d.name.startsWith('.')) continue;
+      if (d.name === 'profile') found.push(path.join(dir, d.name));
+      else if (depth < 4) walk(path.join(dir, d.name), depth + 1);
+    }
+  };
+  walk(path.join(dataDir, 'wiki'), 0);
+  return found.sort();
+}
+
+/**
+ * One Claude Code account's user-level files: what it noted about the user while working in
+ * a project (`foreign`: only that account sees it there), its CLAUDE.md, and its rules.
+ * `profile` names the account, so what one account already has is not assumed of another.
+ */
+export function claudeFiles(slot, project = null) {
+  const profile = slot.key;
+  const d = slot.dir;
+  return {
+    notes: project ? [{ harness: 'claude-code', profile, path: path.join(d, 'projects', slug(mainCheckout(project)), 'memory'), mode: 'read', whole: true, personal: true, skip: ['MEMORY.md'], noteType: 'user', foreign: true }] : [],
+    guidance: [
+      { harness: 'claude-code', profile, path: path.join(d, 'CLAUDE.md'), mode: 'block', detect: [d] },
+      { harness: 'claude-code', profile, path: path.join(d, 'rules'), mode: 'read' },
+    ],
+  };
+}
+
+/** One Codex account's user-level file. */
+export const codexAccountFile = (slot) => ({ harness: 'codex', profile: slot.key, path: codexFile(slot.dir), mode: 'block', detect: [slot.dir] });
+
+/** The user-level files of the agents that keep one set (opencode, Gemini, Copilot, Windsurf, Grok Build). */
+export function singleFiles(home) {
+  const h = (...p) => path.join(home, ...p);
+  return [
+    { harness: 'opencode', path: h('.config', 'opencode', 'AGENTS.md'), mode: 'block', detect: [h('.config', 'opencode')], fallback: h('.claude', 'CLAUDE.md') },
+    { harness: 'gemini', path: h('.gemini', 'GEMINI.md'), mode: 'block', detect: [h('.gemini')] },
+    { harness: 'copilot', path: h('.copilot', 'copilot-instructions.md'), mode: 'block', detect: [h('.copilot')] },
+    { harness: 'windsurf', path: h('.devin', 'global_rules.md'), mode: 'block', detect: [h('.devin')] },
+    { harness: 'windsurf', path: h('.codeium', 'windsurf', 'memories', 'global_rules.md'), mode: 'block' },
+    { harness: 'grok', path: h('.grok', 'rules'), mode: 'read', skip: ['harnessmem.md'] },
+    { harness: 'grok', path: h('.grok', 'memory', 'MEMORY.md'), mode: 'read' },
+    { harness: 'grok', path: h('.grok', 'rules', 'harnessmem.md'), mode: 'owned', header: '', detect: [h('.grok')] },
+  ];
+}
+
+/**
+ * The user-level files for one space. `slots` are the accounts (Claude Code, Codex) that belong to it;
+ * `legacy` names agents whose default folder was not found, so their usual files are still listed.
+ * Only the main space also reads ai-memory and extra sources, and holds the single-set harnesses
+ * (minus `held`, those still waiting for a decision).
+ */
+export function userFiles(home, extra = [], aiMemory = 'auto', project = null, { slots = null, legacy = ['claude-code', 'codex'], space = 'main', held = new Set() } = {}) {
+  const h = (...p) => path.join(home, ...p);
+  const mine = slots || [
+    { key: 'claude-code', harness: 'claude-code', dir: h('.claude') },
+    { key: 'codex', harness: 'codex', dir: h('.codex') },
+  ];
+  const all = [...mine, ...(space === 'main' && slots ? legacy.map((f) => ({ key: f, harness: f, dir: h(FAMILY_BASE[f]) })) : [])];
+  const claude = all.filter((s) => s.harness === 'claude-code').map((s) => claudeFiles(s, project));
+  const codex = all.filter((s) => s.harness === 'codex').map(codexAccountFile);
+  if (space !== 'main') return [...claude.flatMap((c) => c.notes), ...claude.flatMap((c) => c.guidance), ...codex];
+  return [
+    // What Claude Code noted about the user while working in this project is about the user, not the
+    // project, so it belongs with their preferences everywhere. `foreign`: Claude Code only sees it here.
+    ...claude.flatMap((c) => c.notes),
+    ...aiMemoryProfiles(home, aiMemory).map((p) => ({ harness: 'ai-memory', path: p, mode: 'read', whole: true, skipPrefix: '_' })),
+    ...extra.map((p) => ({ harness: 'extra', path: p.startsWith('~/') ? h(p.slice(2)) : p, mode: 'read', whole: true, skip: ['MEMORY.md', 'README.md'] })),
+    ...claude.flatMap((c) => c.guidance),
+    ...codex,
+    ...singleFiles(home).filter((f) => !held.has(f.harness)),
+  ];
+}
+
+/**
+ * The context files Gemini CLI is set to load (`context.fileName` in its settings, the project's over the
+ * user's), or null when nothing says so and it loads only GEMINI.md.
+ */
+function geminiContextFiles(home, project) {
+  for (const file of [path.join(project, '.gemini', 'settings.json'), path.join(home, '.gemini', 'settings.json')]) {
+    let names;
+    try { names = (JSON.parse(fs.readFileSync(file, 'utf8')).context || {}).fileName; } catch { continue; }
+    if (typeof names === 'string') return [names];
+    if (Array.isArray(names)) return names.filter((n) => typeof n === 'string');
+  }
+  return null;
+}
+
+export function projectFiles(home, project, { promote = true, slots = null } = {}) {
+  const h = (...p) => path.join(home, ...p);
+  const p = (...q) => path.join(project, ...q);
+  // GEMINI.md is shared by Gemini CLI and Antigravity. Antigravity also reads AGENTS.md; Gemini CLI reads it only when
+  // its settings name it. With Gemini CLI there too (it keeps a settings.json) and not set to, GEMINI.md gets everything.
+  const antigravity = [h('.gemini', 'config'), h('.gemini', 'antigravity-cli')].some((d) => fs.existsSync(d));
+  const geminiFiles = geminiContextFiles(home, project);
+  const geminiCli = fs.existsSync(h('.gemini', 'settings.json'));
+  const geminiReadsAgentsMd = geminiFiles ? geminiFiles.includes('AGENTS.md') : antigravity && !geminiCli;
+  // Codex reads AGENTS.override.md instead of AGENTS.md when both are there; every other harness still reads AGENTS.md.
+  const override = p('AGENTS.override.md');
+  const overridden = fs.existsSync(override);
+  return [
+    // AGENTS.md goes first: several harnesses below also read it.
+    { harness: 'agents-md', path: p('AGENTS.md'), mode: 'block', detect: [...(overridden ? [] : [h('.codex')]), h('.config', 'opencode'), h('.grok')] },
+    ...(overridden ? [{ harness: 'codex', path: override, mode: 'block' }] : []),
+    // Claude Code reads AGENTS.md only while the project has no CLAUDE.md of its own.
+    { harness: 'claude-code', path: p('CLAUDE.md'), mode: 'block', detect: [h('.claude')], fallback: p('AGENTS.md'), fallbackUnless: [p('.claude', 'CLAUDE.md'), p('CLAUDE.local.md')] },
+    { harness: 'claude-code', path: p('.claude', 'CLAUDE.md'), mode: 'read' },
+    { harness: 'claude-code', path: p('.claude', 'rules'), mode: 'read' },
+    { harness: 'claude-code', path: p('CLAUDE.local.md'), mode: 'read', personal: true },
+    // Claude Code keeps one memory folder per checkout, named after its path, and shares it across that checkout's worktrees.
+    // Each of the user's accounts has its own; a project's notes are the project's, whichever account wrote them.
+    ...(slots || [{ key: 'claude-code', dir: h('.claude') }]).filter((s) => !s.harness || s.harness === 'claude-code').map((s) => (
+      { harness: 'claude-code', profile: s.key, path: path.join(s.dir, 'projects', slug(mainCheckout(project)), 'memory'), mode: 'read', whole: true, personal: true, skip: ['MEMORY.md'], ...(promote ? { exceptType: 'user' } : {}) })),
+    { harness: 'gemini', path: p('GEMINI.md'), mode: 'block', detect: [h('.gemini')], readsAgentsMd: geminiReadsAgentsMd },
+    { harness: 'cursor', path: p('.cursorrules'), mode: 'read' },
+    { harness: 'cursor', path: p('.cursor', 'rules'), mode: 'read', whole: true, skip: ['harnessmem.mdc'] },
+    { harness: 'cursor', path: p('.cursor', 'rules', 'harnessmem.mdc'), mode: 'owned', header: CURSOR_HEADER, detect: [p('.cursor')], readsAgentsMd: true },
+    { harness: 'copilot', path: p('.github', 'copilot-instructions.md'), mode: 'block', readsAgentsMd: true },
+    { harness: 'windsurf', path: p('.windsurf', 'rules'), mode: 'read', whole: true, skip: ['harnessmem.md'] },
+    { harness: 'windsurf', path: p('.devin', 'rules'), mode: 'read', whole: true, skip: ['harnessmem.md'] },
+    { harness: 'windsurf', path: p('.devin', 'rules', 'harnessmem.md'), mode: 'owned', header: ALWAYS_ON_HEADER, detect: [p('.devin')], readsAgentsMd: true },
+    { harness: 'windsurf', path: p('.windsurf', 'rules', 'harnessmem.md'), mode: 'owned', header: ALWAYS_ON_HEADER, detect: [p('.windsurf')], fallback: p('.devin'), readsAgentsMd: true },
+    { harness: 'grok', path: p('.grok', 'rules'), mode: 'read' },
+    { harness: 'cline', path: p('.clinerules'), mode: 'read' },
+    { harness: 'cline', path: p('.cline', 'rules'), mode: 'read' },
+  ];
+}

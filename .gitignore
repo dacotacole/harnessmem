@@ -1,0 +1,43 @@
+node_modules/
+*.tgz
+__pycache__/
+
+# Secrets and machine-local files never belong in this repository.
+# test/repo-hygiene.test.js checks these rules, and what is tracked, on every test run.
+.env
+.env.*
+!.env.example
+*.env
+.dev.vars
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+.npmrc
+.netrc
+.pypirc
+.git-credentials
+credentials.json
+settings.local.json
+.harnessmem/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.sqlite
+*.db
+*.zip
+*.bundle
+
+# What the film tools render, when pointed at the repository.
+*.mp4
+*.mov
+*.wav
+stills/
