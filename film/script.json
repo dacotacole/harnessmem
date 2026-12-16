@@ -1,77 +1,22 @@
 {
-  "voice": "Harper",
-  "speed": 1.0,
-  "lead": 0.35,
-  "tail": 3.0,
-  "sentences": [
-    {
-      "id": "pnpm",
-      "caption": "You told Claude Code: use pnpm.",
-      "say": "You told Claude Code: use P N P M.",
-      "gap": 0.35
-    },
-    {
-      "id": "npm",
-      "caption": "So why is Codex running npm?",
-      "say": "So why is Codex running N P M?",
-      "gap": 0.6
-    },
-    {
-      "id": "silos",
-      "caption": "Every agent keeps its own memory. None of them hear each other.",
-      "say": "Every agent keeps its own memory. None of them hear each other.",
-      "gap": 0.5
-    },
-    {
-      "id": "reads",
-      "caption": "harnessmem reads them all.",
-      "say": "harness mem reads them all.",
-      "gap": 0.5
-    },
-    {
-      "id": "guess",
-      "caption": "When two disagree, it doesn't guess.",
-      "say": "When two disagree, it doesn't guess.",
-      "gap": 0.6
-    },
-    {
-      "id": "held",
-      "caption": "It shares neither, and tells both agents to ask you first.",
-      "say": "It shares neither, and tells both agents to ask you first.",
-      "gap": 0.6
-    },
-    {
-      "id": "pick",
-      "caption": "You pick one.",
-      "say": "You pick one.",
-      "gap": 3.4
-    },
-    {
-      "id": "every",
-      "caption": "Now every agent gets the rule, in its own file.",
-      "say": "Now every agent gets the rule, in its own file.",
-      "gap": 0.9
-    },
-    {
-      "id": "fresh",
-      "caption": "Open a fresh session anywhere. It already knows.",
-      "say": "Open a fresh session anywhere. It already knows.",
-      "gap": 0.8
-    },
-    {
-      "id": "plain",
-      "caption": "No server. No account. Just Markdown you own.",
-      "say": "No server. No account. Just Markdown you own.",
-      "gap": 0.6
-    },
-    {
-      "id": "close",
-      "caption": "harnessmem. One memory, every coding agent.",
-      "say": "harness mem. One memory, every coding agent.",
-      "gap": 0
-    }
-  ],
   "engine": "phonon",
+  "voice": "Harper",
   "pace": 0.1,
-  "voice_kokoro": "af_heart"
+  "voice_kokoro": "af_heart",
+  "speed": 0.96,
+  "lead": 0.8,
+  "tail": 2.6,
+  "sentences": [
+    { "id": "monday",   "caption": "You taught Claude Code to use pnpm on Monday.", "say": "You taught Claude Code to use P N P M on Monday.", "gap": 0.45 },
+    { "id": "tuesday",  "caption": "On Tuesday, you open Codex, and it reaches for npm.", "say": "On Tuesday, you open Codex, and it reaches for N P M.", "gap": 0.9 },
+    { "id": "silos",    "caption": "Every coding agent keeps its own memory, in its own files. None of them talk to each other.", "say": "Every coding agent keeps its own memory, in its own files. None of them talk to each other.", "gap": 0.7 },
+    { "id": "title",    "caption": "This is harnessmem.", "say": "This is harness mem.", "gap": 0.5 },
+    { "id": "conflict", "caption": "It reads what each agent already knows, notices when they disagree, and holds both back until you decide.", "say": "It reads what each agent already knows, notices when they disagree, and holds both back until you decide.", "gap": 1.9 },
+    { "id": "settle",   "caption": "One answer, and it's settled.", "say": "One answer, and it's settled.", "gap": 1.7 },
+    { "id": "fanout",   "caption": "Now every agent gets the rule, in its own format. Claude Code. Codex. Grok Build. Antigravity. Even T3 Code, through the agents it runs.", "say": "Now every agent gets the rule, in its own format. Claude Code. Codex. Grok Build. Antigravity. Even T three Code, through the agents it runs.", "gap": 0.9 },
+    { "id": "known",    "caption": "Open a fresh session anywhere, and it already knows.", "say": "Open a fresh session anywhere, and it already knows.", "gap": 1.5 },
+    { "id": "accounts", "caption": "A work account? It asks first, and keeps your work and personal rules apart.", "say": "A work account? It asks first, and keeps your work and personal rules apart.", "gap": 1.4 },
+    { "id": "plain",    "caption": "No server. No account. No dependencies. Just Markdown you own.", "say": "No server. No account. No dependencies. Just Markdown you own.", "gap": 0.7 },
+    { "id": "close",    "caption": "harnessmem. One memory, every coding agent.", "say": "harness mem. One memory, every coding agent.", "gap": 0 }
+  ]
 }

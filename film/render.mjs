@@ -5,20 +5,25 @@
 //      10-bit HEVC master (smoother dark gradients than any 8-bit file can hold), and with --hd a 1080p copy
 //      downscaled from the 4K frames. Each output is one continuous encode, so there are no joins.
 //
-//   node film/render.mjs --data <dir> --music <pad.wav> --out film-4k60.mp4 --master film-4k60-10bit.mp4 --hd film-1080p60.mp4
-//   node film/render.mjs --data <dir> --audio mix-full.wav --out film-4k60.mp4 ...   (a finished mix, used as it is)
+//   node film/render.mjs --data <dir> --audio <mix.wav> --out film-4k60.mp4 --master film-4k60-10bit.mp4 --hd film-1080p60.mp4
+//   node film/render.mjs --data <dir> --music <bed.wav> --out film-4k60.mp4      (narration and a bed, mixed and normalised here)
 //   node film/render.mjs --data <dir> --still 12.5 --out frame.png            (one frame, for checking the design)
 //   node film/render.mjs --data <dir> --verify                                (check every frame depends on its time alone)
 //   node film/render.mjs --data <dir> --work <dir> --check                    (check saved frames where stretches join)
 //
 // <dir> holds timing.json, transcript.json and narration.wav (see film/README.md).
+// Sound: --audio <file> is a finished mix (voice and music), used as it is: no mixing and no second normalisation.
+//        Without it, the narration is used, with --music <file> mixed under it, and normalised to -16 LUFS here.
+// Fonts: on Linux, Chromium is shown only the fonts in film/fonts (through its own fontconfig file), so every
+//        machine draws the film with the same files. Elsewhere, install the fonts in film/fonts first.
 // Options: --scale 2 (device pixels per CSS pixel: 2 = 3840x2160, 1 = 1920x1080)  --fps 60  --workers 3
 //          --crf 12 (H.264)  --crf10 12 (HEVC)  --preset slow  --from <s> --to <s>
 //          --work <dir>: where the frames (lossless, about 6 MB each at 4K: 23 GB for the film) and the audio are kept
 import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -39,9 +44,9 @@ const crf10 = String(arg('crf10', 12));
 const preset = arg('preset', 'slow');
 const still = arg('still', null);
 const music = arg('music', null) && resolve(arg('music'));
-// A finished mix (for example sound.py's mix-full.wav): used exactly as it is, with no mixing and no second normalisation.
 const finished = arg('audio', null) && resolve(arg('audio'));
-if (finished && music) throw new Error('--audio is a finished mix; it cannot be combined with --music');
+if (finished && music) throw new Error('--audio is a finished mix: give it alone, without --music');
+if (finished && !existsSync(finished)) throw new Error(`${finished} does not exist`);
 const timing = JSON.parse(readFileSync(join(dataDir, 'timing.json'), 'utf8'));
 const transcript = JSON.parse(readFileSync(join(dataDir, 'transcript.json'), 'utf8'));
 const from = Number(arg('from', 0));
@@ -56,9 +61,24 @@ const ffmpeg = (args, opts = {}) => new Promise((res, rej) => {
   if (opts.stdin) opts.stdin(p);
 });
 
-/** A browser page showing the film at full device resolution, with a capture() that returns lossless PNG. */
+// The fonts the film draws with are files in film/fonts: Inter and JetBrains Mono, and DejaVu Sans and DejaVu Sans Mono
+// for the two signs those lack (❯ and ✻). On Linux, Chromium gets a fontconfig file that lists that folder and nothing
+// else, so the frames are the same on any machine, and a missing font fails loudly instead of being swapped for another.
+const fontsDir = join(here, 'fonts');
+const fontFiles = readdirSync(fontsDir).filter((f) => /\.(otf|ttf)$/.test(f)).sort();
+let browserEnv = process.env;
+if (process.platform === 'linux') {
+  const fc = mkdtempSync(join(tmpdir(), 'film-fonts-'));
+  writeFileSync(join(fc, 'fonts.conf'), `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n  <dir>${fontsDir.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</dir>\n  <cachedir>${join(fc, 'cache')}</cachedir>\n</fontconfig>\n`);
+  browserEnv = { ...process.env, FONTCONFIG_FILE: join(fc, 'fonts.conf') };
+  process.on('exit', () => rmSync(fc, { recursive: true, force: true }));
+} else console.error(`not Linux: Chromium uses the fonts installed here, so install the ones in ${fontsDir} first`);
+
+/** A browser page showing the film at full device resolution, with a capture() that returns lossless PNG.
+ *  --disable-partial-raster: redrawing only the changed part of a tile can round a few edge pixels differently from
+ *  drawing it whole, which made a 1080p frame depend on the frame drawn before it; whole tiles are always drawn. */
 async function open() {
-  const browser = await chromium.launch({ args: ['--font-render-hinting=none', '--disable-lcd-text', '--force-color-profile=srgb', '--hide-scrollbars'] });
+  const browser = await chromium.launch({ env: browserEnv, args: ['--font-render-hinting=none', '--disable-lcd-text', '--force-color-profile=srgb', '--hide-scrollbars', '--disable-partial-raster'] });
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: scale });
   page.on('pageerror', (e) => { console.error('page error:', e.message); process.exitCode = 1; });
   page.on('console', (m) => { if (m.type() === 'error') console.error('console:', m.text()); });
@@ -115,10 +135,8 @@ const frames = join(work, 'frames');
 const frameFile = (i) => join(frames, `f${String(i).padStart(5, '0')}.png`);
 const total = Math.round((to - from) * fps);
 const CHUNK = fps; // a worker takes one second at a time; neighbouring frames are drawn in order within it
-// Everything the picture is drawn from: the page, its scripts, styles and fonts, and the two data files.
-const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(join(dir, e.name)) : [join(dir, e.name)])).sort();
 const design = createHash('sha256');
-for (const f of [join(here, 'index.html'), ...sources(join(here, 'js')), ...sources(join(here, 'css')), ...sources(join(here, 'fonts')), join(dataDir, 'timing.json'), join(dataDir, 'transcript.json')]) design.update(readFileSync(f));
+for (const f of [join(here, 'film.js'), join(here, 'index.html'), ...fontFiles.map((f) => join(fontsDir, f)), join(dataDir, 'timing.json'), join(dataDir, 'transcript.json')]) design.update(readFileSync(f));
 const stamp = `${JSON.stringify({ design: design.digest('hex').slice(0, 16), browser: chromium.executablePath(), scale, fps, from }, null, 2)}\n`;
 const stampFile = join(work, 'stamp.json');
 const ours = () => (existsSync(stampFile) ? readFileSync(stampFile, 'utf8') === stamp : !existsSync(frames) || !readdirSync(frames).some((f) => f.endsWith('.png')));
@@ -197,21 +215,22 @@ if (missing.length) {
 }
 for (let i = 0; i < total; i++) if (!existsSync(frameFile(i))) throw new Error(`frame ${i} is missing`);
 
-// ---- audio: narration (centred) plus the stereo pad, normalised to -16 LUFS with a -1.5 dBTP ceiling (two passes) ----
-const mix = join(work, 'mix.wav');
+// ---- audio ----
+// A finished mix (--audio) is used as it is: only cut to the stretch being rendered, with no mixing and no second
+// normalisation. Otherwise: the narration (centred) plus --music, normalised to -16 LUFS with a -1.5 dBTP ceiling (two passes).
 let audio = join(work, 'audio.wav');
 if (finished) {
-  // Cut to the rendered stretch (sample-exact, no filter on the signal) and nothing else.
   audio = join(work, 'audio-finished.wav');
   await ffmpeg(['-i', finished, '-ss', String(from), '-t', String(to - from), '-c:a', 'pcm_f32le', audio]);
 } else {
-const mixArgs = music
-  ? ['-i', join(dataDir, 'narration.wav'), '-i', music, '-filter_complex', '[0:a]aresample=48000,aformat=channel_layouts=stereo[v];[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.5[m];[v][m]amix=inputs=2:duration=first:normalize=0[a]', '-map', '[a]']
-  : ['-i', join(dataDir, 'narration.wav'), '-af', 'aresample=48000,aformat=channel_layouts=stereo'];
-await ffmpeg([...mixArgs, '-ss', String(from), '-t', String(to - from), '-c:a', 'pcm_f32le', mix]);
-const meas = spawnSync('ffmpeg', ['-hide_banner', '-i', mix, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
-const m = JSON.parse(meas.slice(meas.lastIndexOf('{'), meas.lastIndexOf('}') + 1));
-await ffmpeg(['-i', mix, '-af', `loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true`, '-ar', '48000', '-c:a', 'pcm_s24le', audio]);
+  const mix = join(work, 'mix.wav');
+  const mixArgs = music
+    ? ['-i', join(dataDir, 'narration.wav'), '-i', music, '-filter_complex', '[0:a]aresample=48000,aformat=channel_layouts=stereo[v];[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.5[m];[v][m]amix=inputs=2:duration=first:normalize=0[a]', '-map', '[a]']
+    : ['-i', join(dataDir, 'narration.wav'), '-af', 'aresample=48000,aformat=channel_layouts=stereo'];
+  await ffmpeg([...mixArgs, '-ss', String(from), '-t', String(to - from), '-c:a', 'pcm_f32le', mix]);
+  const meas = spawnSync('ffmpeg', ['-hide_banner', '-i', mix, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+  const m = JSON.parse(meas.slice(meas.lastIndexOf('{'), meas.lastIndexOf('}') + 1));
+  await ffmpeg(['-i', mix, '-af', `loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true`, '-ar', '48000', '-c:a', 'pcm_s24le', audio]);
 }
 
 // ---- 2. encodes ----
