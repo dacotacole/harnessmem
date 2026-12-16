@@ -4,9 +4,8 @@
 //   node film/capture.mjs <out-dir> [--bin /path/to/bin/harnessmem.js]     writes <out-dir>/transcript.json
 //
 // The run, in a throwaway home folder this script creates and removes itself (under $TMPDIR):
-//   - Claude Code says "- Use pnpm for installs." (~/.claude/CLAUDE.md), Codex says "- Use npm for installs."
-//     (~/.codex/AGENTS.md), and the folders that make Gemini CLI, GitHub Copilot and the Grok Build terminal count
-//     as installed are there, empty, so the settled rule has five places to land.
+//   - Claude Code says "- Use pnpm for installs." (~/.claude/CLAUDE.md) and Codex says "- Use npm for installs."
+//     (~/.codex/AGENTS.md). No other agent is installed in it.
 //   - `harnessmem` (the first sync), at a terminal; the hooks question it asks at the end is answered `n`.
 //   - every agent's file, as the first sync left it.
 //   - `harnessmem review`, answering `1` (keep pnpm, the rule the story says you taught) and then `y` (delete the
@@ -33,12 +32,12 @@ const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harnessmem-f
 const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true }); fs.writeFileSync(path.join(home, rel), text); };
 put('.claude/CLAUDE.md', '- Use pnpm for installs.\n');
 put('.codex/AGENTS.md', '- Use npm for installs.\n');
-for (const d of ['.gemini', '.copilot', '.grok']) fs.mkdirSync(path.join(home, d));
 const project = path.join(home, 'api');
 fs.mkdirSync(project);
 spawnSync('git', ['init', '-q', project]);
 
-// The tool must see this home and nothing else, and must not think an agent is running it (that changes what it says).
+// The tool must see this home and nothing else (HOME and HARNESSMEM_HOME_DIR), and must not think an agent is running
+// it (that changes what it says): the environment is built from nothing, so CLAUDECODE and CODEX_SANDBOX* are never set.
 const env = { PATH: process.env.PATH, HOME: home, HARNESSMEM_HOME_DIR: home, TERM: 'xterm-256color', LANG: 'C.UTF-8' };
 
 /** Run a command in a terminal; answer each prompt as it appears. Returns everything it printed. */
@@ -95,11 +94,8 @@ const trim = (ls) => { while (ls.length && !plain(ls[ls.length - 1]).trim()) ls.
 const AGENTS = [
   { id: 'claude', name: 'Claude Code', file: '.claude/CLAUDE.md' },
   { id: 'codex', name: 'Codex', file: '.codex/AGENTS.md' },
-  { id: 'gemini', name: 'Gemini CLI / Antigravity', file: '.gemini/GEMINI.md' },
-  { id: 'copilot', name: 'GitHub Copilot', file: '.copilot/copilot-instructions.md' },
-  { id: 'grok', name: 'Grok Build terminal', file: '.grok/rules/harnessmem.md' },
 ];
-// The names are the tool's own, as it prints them after each file it writes ("… (1 shared, Grok Build terminal)");
+// The names are the tool's own, as it prints them after each file it writes ("… (1 shared, Codex)");
 // the capture checks that below, so the film never labels a file with a name the tool does not use.
 const files = () => Object.fromEntries(AGENTS.map((a) => {
   const p = path.join(home, a.file);
@@ -123,7 +119,7 @@ try {
   const transcript = {
     tool: { version },
     captured: new Date().toISOString().slice(0, 10),
-    setup: { '~/.claude/CLAUDE.md': '- Use pnpm for installs.', '~/.codex/AGENTS.md': '- Use npm for installs.', folders: ['~/.gemini', '~/.copilot', '~/.grok'], cwd: '~/api' },
+    setup: { '~/.claude/CLAUDE.md': '- Use pnpm for installs.', '~/.codex/AGENTS.md': '- Use npm for installs.', cwd: '~/api' },
     runs: [
       { cmd: 'harnessmem', answers: ['n'], lines: sync },
       { cmd: 'harnessmem review', answers: ['1', 'y'], lines: review },

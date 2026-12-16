@@ -121,4 +121,4 @@ Coding agents working on this repository follow [AGENTS.md](AGENTS.md). To repor
 
 ## License
 
-MIT. The fonts in [`film/fonts/`](film/fonts) are used only to render the launch film; they are not part of the tool or the npm package, and keep their own license (SIL Open Font License 1.1, in that folder).
+MIT. The fonts in [`film/fonts/`](film/fonts) and the music track in [`film/music/`](film/music) are used only to make the launch film; they are not part of the tool or the npm package. The fonts keep their own licenses, and the track is CC0 (public domain); both are recorded in those folders.
