@@ -75,3 +75,15 @@ export function specificSigns(text) {
 
 /** True when a memory names a tool, path, command, branch, number, name or other thing only its owner would know. */
 export const isSpecific = (text) => specificSigns(text).length > 0;
+
+// Wording that ties a memory to a moment. What was true "for now" is the likeliest to have stopped being
+// true, so among old memories the checkup asks about these first. It only orders the questions: nothing
+// is held back or dropped because of it, and a standing rule that happens to say "until" loses nothing.
+const DATED = [
+  ['temporary', /\b(for now|for the moment|for the time being|at the moment|currently|temporar(y|ily)|interim|stopgap|workaround|until|not yet|so far|as of|in progress|wip|migrating|being (migrated|replaced|rewritten|moved)|deprecated|(this|next) (week|month|quarter|sprint|year|release))\b/i],
+  ['date', /\b(19|20)\d\d-\d\d-\d\d\b|\b20[1-9]\d\b/],
+  ['version', /(^|[\s("'`=@])v?\d+\.\d+(\.\d+)?\b|\bv\d+\b/],
+];
+
+/** The names of the signs that a memory is tied to a moment: temporary wording, a date, a version ([] when none). */
+export const datedSigns = (text) => DATED.filter(([, re]) => re.test(String(text || ''))).map(([name]) => name);

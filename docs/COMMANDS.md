@@ -12,9 +12,9 @@ Everyday
   harnessmem pin <id>          Always load this memory (harnessmem unpin <id> undoes it)
   harnessmem on-demand <id>    Stop loading it every time; agents search for it when they need it
                                (harnessmem load <id> undoes it; --clean also deletes its line from its file)
-  harnessmem tidy              The memory checkup: go through pins, memories no agent uses, and general
-                               advice a current model may already follow (--list prints them;
-                               --done ends this checkup without going through the rest)
+  harnessmem tidy              The memory checkup: go through pins, memories no agent uses, general advice
+                               a current model may already follow, and a few old ones to confirm as still
+                               true (--list prints them; --done ends this checkup without the rest)
   harnessmem brief --for <h>   Show what a harness is told at session start about this project
                                (claude, codex, grok-build, antigravity)
 
@@ -97,6 +97,7 @@ Settings live in `~/.harnessmem/config.json`, which travels with the store when 
 | `checkup_days` | `90` | Days between memory checkups. `0` switches the reminder off; `tidy` still works. |
 | `checkup_new_memories` | `25` | The checkup comes early after this many new memories. `0` switches this off. |
 | `checkup_pinned_percent` | `25` | The checkup comes early when pinned memories take more than this percent of `budget_lines`. `0` switches this off. |
+| `checkup_still_true` | `3` | The most loaded memories one checkup asks "still true?" about. `0` switches the question off. |
 | `write_project_files` | `false` | `true` lets harnessmem write into every repository's committed guidance files, as `project on` does for one. |
 | `sync_projects` | `false` | `true` lets notes about every project travel through the store's git remote, as `project sync on` does for one. |
 | `projects` | `{}` | Per project, keyed by its store folder: `write`, `sync`, `cloud`, `cloud_preferences` and `cloud_preferences_public` (written by `project on`, `project sync on` and `project cloud on`), and `cloud_files`. |
@@ -121,11 +122,12 @@ Environment variables:
 
 # The checkup
 
-Memories pile up. Agents keep learning, a pinned memory is loaded whatever the budget, and what you set to on demand is kept in case. Models also keep getting better at what used to need saying, so "write clean, readable code" can stop earning its place in every conversation. Every 90 days a checkup asks you about three kinds of memory:
+Memories pile up. Agents keep learning, a pinned memory is loaded whatever the budget, and what you set to on demand is kept in case. Models also keep getting better at what used to need saying, so "write clean, readable code" can stop earning its place in every conversation. Every 90 days a checkup asks you about four kinds of memory:
 
 - **Pinned** ones nobody has confirmed in that time. They are loaded whatever the budget, so they are what can make context grow.
 - **General advice** that is still loaded: no name, path, command, number or quoted text in it.
 - **Unused** ones: loaded by none of your agents (set to on demand, or over every harness's budget) and not looked up in that time. These are what make the store and its `INDEX.md` grow.
+- **Unconfirmed** ones: still loaded, and nobody has decided anything about them for two checkups (180 days). A memory that names something specific is never set aside as general advice, so it can stay loaded long after it stopped being true: the database was renamed, the migration finished. The checkup asks "still true?" about [a few of these](#still-true), last.
 
 **You do not have to run anything.** With session hooks installed, when the checkup is due the agent in your next session is handed four of its questions, with the command that records each answer, and asks you at a natural pause in its own question pop-up (`AskUserQuestion` in Claude Code). Each answer names exactly what it does, such as "Load it only on demand, and delete it from ~/.claude/CLAUDE.md, line 3". The agent is told not to choose for you, and a memory you leave unanswered is asked about again two weeks later at the earliest. To go through more at once, ask any agent to run your harnessmem checkup: `harnessmem tidy` run by an agent hands it the next questions the same way.
 
@@ -181,14 +183,47 @@ You (all projects)
   → updated ~/.codex/AGENTS.md (3 shared, 1 on demand, Codex)
 ```
 
+### Still true?
+
+A memory can be loaded every day and be wrong. Nothing contradicts it, no path it names has gone, and no agent has reported it, so [nothing flags it](REVIEW.md). The only way to find out is to ask you, and the checkup does that sparingly:
+
+- **At most three in one checkup**, however many are old enough (`"checkup_still_true"`; `0` switches the question off). Answer them or not, no others take their place until the next checkup.
+- **Only memories nobody has decided about for two checkup periods** (180 days): not confirmed, pinned, reworded or kept in that time, and not learned in it.
+- **The likeliest to have changed first.** Those worded as temporary ("for now", "currently", "until", "not yet"), or naming a date or a version, are asked about before the rest; then the ones longest without a decision.
+- **Last in line.** They come after the pins, the general advice and the unused ones, so a session's four questions go to those first.
+- **One answer each.** "Still true" confirms it for another 180 days. "It changed" takes your new wording, forgets the old one and offers to delete its line from the file it came from. "No longer true" forgets it.
+
+```console
+1 of 3. Still loaded, and not confirmed in 180 days, all projects:
+   The staging database is called rag-staging for now.
+   (Claude Code, ~/.claude/CLAUDE.md, 2026-06-02)
+   [k] still true  [e] it changed  [f] no longer true, forget it  [s] skip  [q] quit
+   > e
+   New wording: The staging database is called rag-stage.
+   Replaced 7f8ee474 with fecfb48b.
+   It is still written in ~/.claude/CLAUDE.md, line 2:
+      - The staging database is called rag-staging for now.
+   Agents that read that file are still told the old wording. Delete it there too? [y/N] y
+   Deleted.
+
+2 of 3. Still loaded, and not confirmed in 180 days, all projects:
+   Always use pnpm, never npm.
+   (Claude Code, ~/.claude/CLAUDE.md, 2025-11-14)
+   [k] still true  [e] it changed  [f] no longer true, forget it  [s] skip  [q] quit
+   > k
+   Confirmed. It is not asked about again for 180 days.
+```
+
+Nothing is held back while a question waits, and no memory expires: an unanswered one stays loaded as it is.
+
 - **When it is done.** Once every question is answered, or you go through it in a terminal (even if you quit straight away), the next checkup is 90 days away. To stop early, say so to your agent, which runs `harnessmem tidy --done`. You can start one any time; it does not wait to be due. `harnessmem tidy --list` only prints the list.
-- **Every answer holds for a period.** Whatever you keep, pin, unpin or set on demand is not asked about again for 90 days, and a memory learned in that time is not asked about at all. Corrections and anything specific are never offered as general advice, and anything an agent looked up in the last 30 days is in use.
+- **Every answer holds for a period.** Whatever you keep, pin, unpin or set on demand is not asked about again for 90 days, and a memory learned in that time is not asked about at all. A memory you confirm as still true is not asked about again for 180 days. Corrections and anything specific are never offered as general advice, and anything an agent looked up in the last 30 days is in use.
 - **On demand** is your choice for one memory. It keeps the memory in the store, in `INDEX.md` and in `memory_search`, and stops loading it, however much room there is. (A memory that is simply **over the budget** is loaded again as soon as it fits; a block counts both kinds in its last line, "N more memories are not loaded here".) `harnessmem load <id>` undoes it. If it came from a line in a harness's own file, that harness keeps reading the line until it is deleted there: tidy offers to, and `harnessmem on-demand <id> --clean` does it. A memory set to on demand is not withdrawn when its line is deleted, and no block is added to that file just to point at it.
 - **Nothing changes without you**, and nothing is held back while a checkup is due.
 
 Change the interval with `"checkup_days"` in `~/.harnessmem/config.json` ([settings](#settings)); `0` switches the reminder off (`tidy` still works). The checkup also comes early when the store has grown a lot since the last one: `"checkup_new_memories"` new memories (25 by default), or pinned memories taking more than `"checkup_pinned_percent"` percent of `budget_lines` (25 by default). `0` switches either off. The session then says why, such as "the user's memory checkup is due (25 new memories since the last checkup)", and each memory is still asked about at most once every two weeks. When a harness's settings name a model (Claude Code's `settings.json`, Codex's `config.toml`, Gemini CLI's `settings.json`) and it changes, the next session puts the general advice to you the same way, once, without waiting for the checkup to be due; a `harnessmem sync` you run in a terminal also says so.
 
-The test for general advice is a short list of signs, not an understanding of meaning; see [LIMITS.md](LIMITS.md).
+The tests for general advice and for temporary wording are short lists of signs, not an understanding of meaning; see [LIMITS.md](LIMITS.md).
 
 # Removing it
 

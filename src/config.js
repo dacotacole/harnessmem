@@ -15,6 +15,9 @@ export const DEFAULTS = {
   // or pinned memories taking more than this percent of budget_lines. 0 switches either off.
   checkup_new_memories: 25,
   checkup_pinned_percent: 25,
+  // A memory that stays loaded can quietly stop being true. Each checkup asks "still true?" about at most
+  // this many of them: the ones nobody has confirmed for two checkup periods. 0 switches the question off.
+  checkup_still_true: 3,
   // Extra read-only folders or files of Markdown memories (for example the
   // memory/ folder of a "brain" repository). Each file in a folder is one memory.
   extra_sources: [],
@@ -70,6 +73,7 @@ const isCount = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const EXPECT = {
   budget_lines: (v) => (isCount(v) ? null : 'a number of lines, such as 40'),
   checkup_days: (v) => (isCount(v) ? null : 'a number of days, such as 90 (0 switches the checkup off)'),
+  checkup_still_true: (v) => (isCount(v) ? null : 'a number of memories, such as 3 (0 switches the question off)'),
   extra_sources: (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? null : 'a list of paths, such as ["~/brain/memory"]'),
   write_project_files: (v) => (typeof v === 'boolean' ? null : 'true or false'),
   sync_projects: (v) => (typeof v === 'boolean' ? null : 'true or false'),

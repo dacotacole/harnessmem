@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { sandbox } from './helpers.js';
-import { specificSigns, isSpecific } from '../src/specific.js';
+import { specificSigns, isSpecific, datedSigns } from '../src/specific.js';
 import { selectForBudget } from '../src/flags.js';
 import { syncAll } from '../src/sync.js';
 import { Store } from '../src/store.js';
@@ -121,7 +121,7 @@ test('the tidy walk: on demand (and its line deleted), keep, pin, forget, a few 
   const asked = [];
   const printed = [];
   const done = await walkTidy(ctx, { ask: async (q) => { asked.push(q); return answers.shift() ?? 'q'; }, print: (l) => printed.push(l) });
-  assert.deepEqual({ ...done, scopes: [...done.scopes] }, { kept: 1, onDemand: 1, pinned: 1, unpinned: 0, loaded: 0, forgotten: 1, scopes: ['user'] });
+  assert.deepEqual({ ...done, scopes: [...done.scopes] }, { kept: 1, onDemand: 1, pinned: 1, unpinned: 0, loaded: 0, reworded: 0, forgotten: 1, scopes: ['user'] });
   assert.match(printed.join('\n'), /Memory checkup: 4 memories may no longer earn their place\.\n  4  read like general advice/);
   assert.match(asked[1], /It is still written in ~\/\.claude\/CLAUDE\.md, line 1:[\s\S]*Agents that read that file still load it every session\. Delete it there too\? \[y\/N\]/);
 
@@ -332,7 +332,7 @@ test('the checkup walk: unpin, forget, keep, and load again what was on demand',
   const answers = ['u', 'f', 'k', 'l'];
   const printed = [];
   const done = await walkTidy(s.ctx(), { ask: async () => answers.shift() ?? 'q', print: (l) => printed.push(l) }, new Date(), { reports });
-  assert.deepEqual({ ...done, scopes: [...done.scopes] }, { kept: 1, onDemand: 0, pinned: 0, unpinned: 1, loaded: 1, forgotten: 1, scopes: ['user'] });
+  assert.deepEqual({ ...done, scopes: [...done.scopes] }, { kept: 1, onDemand: 0, pinned: 0, unpinned: 1, loaded: 1, reworded: 0, forgotten: 1, scopes: ['user'] });
   const out = printed.join('\n');
   assert.match(out, /1  pinned, so loaded into every conversation whatever the budget\n  3  loaded by none of your agents, and not looked up in 90 days/);
   assert.match(out, /1 of 4\. Pinned, so loaded into every conversation whatever the budget, all projects:/);
@@ -418,4 +418,179 @@ test('memories over the budget and memories you set to on demand are named apart
   const block = s.read('.codex/AGENTS.md');
   assert.match(block, /4 more memories are not loaded here: when a topic is not covered above, search `~\/\.harnessmem\/user\/INDEX\.md`/);
   assert.doesNotMatch(block, /on demand/);
+});
+
+// "Still true?": a memory that names something specific stays loaded, so the checkup asks about a few of the
+// ones nobody has decided about for two periods. Few, and last, so that it stays a short checkup.
+const STAGING = 'The staging database is called rag-staging for now.';
+const settled = (config = null) => {
+  const s = sandbox({
+    '.claude/CLAUDE.md': [
+      '- Always use pnpm, never npm.',
+      `- ${STAGING}`,
+      '- Deploys go through scripts/release.sh.',
+      '- The API lives in services/api.',
+      '- Run the e2e suite with PW_HEADLESS=1 set.',
+      '- Write clean, readable code.',
+    ].join('\n') + '\n',
+    '.codex/AGENTS.md': '# Codex\n',
+    ...(config ? { '.harnessmem/config.json': JSON.stringify(config) } : {}),
+  });
+  s.run(['sync']);
+  const ctx = s.ctx();
+  const ids = {
+    pnpm: age(ctx, 'Always use pnpm, never npm.', 400),
+    staging: age(ctx, STAGING, 200),
+    deploy: age(ctx, 'Deploys go through scripts/release.sh.', 300),
+    api: age(ctx, 'The API lives in services/api.', 250),
+    e2e: age(ctx, 'Run the e2e suite with PW_HEADLESS=1 set.', 170),
+    clean: age(ctx, 'Write clean, readable code.', 400),
+  };
+  return { s, ids };
+};
+
+test('wording that ties a memory to a moment is told apart from a standing rule', () => {
+  for (const [text, sign] of Object.entries({
+    [STAGING]: 'temporary',
+    'We are currently migrating the tests to Vitest.': 'temporary',
+    'Use the old billing API until the new one ships.': 'temporary',
+    'The login page is not yet translated.': 'temporary',
+    'Deploys are frozen from 2026-12-20.': 'date',
+    'Pin Node to 20.11 in CI.': 'version',
+    'Call the v2 endpoints.': 'version',
+  })) assert.ok(datedSigns(text).includes(sign), `${text} should show "${sign}", got ${datedSigns(text).join(', ') || 'nothing'}`);
+  for (const text of ['Always use pnpm, never npm.', 'The API lives in services/api.', 'Keep functions under 50 lines.', 'Ask before deleting files.', 'Run the e2e suite with PW_HEADLESS=1 set.']) {
+    assert.deepEqual(datedSigns(text), [], text);
+  }
+});
+
+test('the checkup asks "still true?" about a few loaded memories nobody has confirmed for two periods', () => {
+  const { s, ids } = settled();
+  assert.equal(DEFAULTS.checkup_still_true, 3);
+  assert.deepEqual(items(s), [
+    ['general', 'Write clean, readable code.'],
+    ['unconfirmed', STAGING],
+    ['unconfirmed', 'Always use pnpm, never npm.'],
+    ['unconfirmed', 'Deploys go through scripts/release.sh.'],
+  ], 'last in line; worded as temporary first, then longest without a decision; three at most; 170 days is not old enough');
+  // A decision within two periods counts, whichever it was; a pin or on demand is asked about in its own way, or not at all.
+  const ctx = s.ctx();
+  age(ctx, 'Always use pnpm, never npm.', 400, { confirmed: ago(100) });
+  age(ctx, 'Deploys go through scripts/release.sh.', 300, { on_demand: true });
+  assert.deepEqual(items(s).filter(([k]) => k === 'unconfirmed').map(([, t]) => t), [STAGING, 'The API lives in services/api.']);
+  age(ctx, 'The API lives in services/api.', 250, { pinned: true });
+  assert.deepEqual(items(s).filter(([k]) => k !== 'general'), [['pinned', 'The API lives in services/api.'], ['unconfirmed', STAGING]]);
+  assert.ok(ids.e2e);
+});
+
+test('checkup_still_true sets how many are asked, and 0 switches the question off', () => {
+  const kinds = (s) => items(s).map(([k]) => k);
+  assert.deepEqual(kinds(settled({ checkup_still_true: 1 }).s), ['general', 'unconfirmed']);
+  assert.deepEqual(kinds(settled({ checkup_still_true: 0 }).s), ['general']);
+  assert.deepEqual(kinds(settled({ checkup_still_true: 10 }).s), ['general', 'unconfirmed', 'unconfirmed', 'unconfirmed', 'unconfirmed']);
+  const bad = settled({ checkup_still_true: 'many' }).s;
+  assert.match(bad.run(['status']).stderr + bad.run(['status']).stdout, /"checkup_still_true" should be a number of memories, such as 3/);
+});
+
+test('an answered "still true?" question is not replaced by the next oldest until the next checkup', () => {
+  const { s, ids } = settled();
+  const out = s.run(['tidy']).stdout; // an agent ran it: the questions are handed over, with the command for each answer
+  assert.match(out, /^Memory checkup: 4 memories may no longer earn their place \(1 general advice, 3 to confirm\)\./);
+  assert.ok(out.includes([
+    `2. Still loaded, and not confirmed in 180 days: "${STAGING}" (from Claude Code, ~/.claude/CLAUDE.md, `,
+  ].join('')), out);
+  assert.ok(out.includes([
+    `   Still true: keep ${ids.staging}`,
+    `   It changed (ask them for the new wording), and delete it from ~/.claude/CLAUDE.md, line 2: rewrite ${ids.staging} "<their wording>" --clean`,
+    `   No longer true: forget it, and delete it from ~/.claude/CLAUDE.md, line 2: forget ${ids.staging} --clean`,
+  ].join('\n')), out);
+  assert.doesNotMatch(out, /services\/api|PW_HEADLESS/, 'the fourth and the too-young one are not asked about');
+  // Each answer is recorded with the command given, and what is left is only what was already asked.
+  assert.match(s.run(['keep', ids.staging]).stdout, new RegExp(`Confirmed ${ids.staging}`));
+  const changed = s.run(['rewrite', ids.deploy, 'Deploys go through scripts/ship.sh.', '--clean']);
+  assert.equal(changed.status, 0, changed.stderr);
+  assert.doesNotMatch(s.read('.claude/CLAUDE.md'), /release\.sh/, 'the old wording is gone from the file it came from');
+  assert.match(s.read('.codex/AGENTS.md'), /Deploys go through scripts\/ship\.sh\./);
+  assert.deepEqual(items(s), [['general', 'Write clean, readable code.'], ['unconfirmed', 'Always use pnpm, never npm.']], 'the API memory waits for the next checkup');
+  assert.match(s.run(['tidy', '--list']).stdout, /Still loaded, and not confirmed in 180 days\n[0-9a-f]{8}  Always use pnpm, never npm\.[\s\S]*Still true \(not asked again for 180 days\): harnessmem keep <id>/);
+  s.run(['keep', ids.pnpm]);
+  s.run(['keep', ids.clean]);
+  assert.match(s.run(['tidy']).stdout, /^Nothing to look at/);
+  // That was the checkup. The next one has its own few.
+  assert.deepEqual(items(s), [['unconfirmed', 'The API lives in services/api.']]);
+  assert.equal(checkupState(s.ctx(), checkupItems(s.ctx())).due, false, 'and it is not due for another period');
+});
+
+test('one account\'s "still true?" questions do not use up another\'s', () => {
+  const { s } = settled();
+  const ctx = s.ctx();
+  const reports = syncAll(ctx, { dryRun: true, offline: true });
+  const asked = (spaces) => checkupItems(s.ctx(), { reports, spaces }).filter((i) => i.kind === 'unconfirmed').length;
+  // Three were put to the user in a work account's sessions since the last checkup.
+  const saved = readLocal(ctx.root, 'checkup');
+  writeLocal(ctx.root, 'checkup', { ...saved, offered: { since: saved.last, ids: { aaaaaaaa: 'work', bbbbbbbb: 'work', cccccccc: 'work' } } });
+  assert.equal(asked(new Set(['main'])), 3, 'a personal session still has its own three');
+  assert.equal(asked(new Set(['work'])), 0);
+  assert.equal(asked(null), 0, 'a list over every account counts them all');
+  // A record from an earlier checkup counts for nothing.
+  writeLocal(ctx.root, 'checkup', { ...saved, offered: { since: ago(200), ids: { aaaaaaaa: '', bbbbbbbb: '', cccccccc: '' } } });
+  assert.equal(asked(null), 3);
+});
+
+test('the checkup walk for "still true?": confirm, reword (the old line deleted when agreed), forget', async () => {
+  const { s, ids } = settled();
+  const reports = syncAll(s.ctx(), { dryRun: true, offline: true });
+  const answers = ['s', 'e', 'The staging database is called rag-stage.', 'y', 'k', 'f', 'n'];
+  const asked = [];
+  const printed = [];
+  const done = await walkTidy(s.ctx(), { ask: async (q) => { asked.push(q); return answers.shift() ?? 'q'; }, print: (l) => printed.push(l) }, new Date(), { reports });
+  assert.deepEqual({ ...done, scopes: [...done.scopes] }, { kept: 1, onDemand: 0, pinned: 0, unpinned: 0, loaded: 0, reworded: 1, forgotten: 1, scopes: ['user'] });
+  const out = printed.join('\n');
+  assert.match(out, /Memory checkup: 4 memories may no longer earn their place\.\n  1  reads? like general advice[^\n]*\n  3  still loaded, and not confirmed in 180 days/);
+  assert.match(out, /2 of 4\. Still loaded, and not confirmed in 180 days, all projects:/);
+  assert.match(asked[1], /\[k\] still true {2}\[e\] it changed {2}\[f\] no longer true, forget it {2}\[s\] skip {2}\[q\] quit/);
+  assert.match(asked[2], /New wording: /);
+  assert.match(asked[3], /It is still written in ~\/\.claude\/CLAUDE\.md, line 2:[\s\S]*Agents that read that file are still told the old wording\. Delete it there too\? \[y\/N\]/);
+  assert.match(out, /Confirmed\. It is not asked about again for 180 days\./);
+  const ctx = s.ctx();
+  assert.equal(entry(ctx, ids.staging).status, 'forgotten');
+  assert.equal(entry(ctx, idOf(ctx, 'The staging database is called rag-stage.')).status, 'active');
+  assert.ok(Date.now() - Date.parse(entry(ctx, ids.pnpm).confirmed) < 60e3);
+  assert.equal(entry(ctx, ids.deploy).status, 'forgotten');
+  const claude = s.read('.claude/CLAUDE.md');
+  assert.doesNotMatch(claude, /rag-staging/, 'the old wording was deleted from the file it came from');
+  assert.match(claude, /scripts\/release\.sh/, 'a forgotten line is kept when asked not to delete it');
+  syncAll(s.ctx());
+  assert.match(s.read('.codex/AGENTS.md'), /The staging database is called rag-stage\./);
+  assert.doesNotMatch(s.read('.codex/AGENTS.md'), /rag-staging|release\.sh/);
+  // An empty new wording changes nothing.
+  const again = settled();
+  const left = await walkTidy(again.s.ctx(), { ask: async (q) => (/New wording/.test(q) ? '' : /general advice|\[o\]/.test(q) ? 's' : /it changed/.test(q) ? 'e' : 'q'), print: () => {} }, new Date(), { reports: syncAll(again.s.ctx(), { dryRun: true, offline: true }) });
+  assert.equal(left.reworded, 0);
+  assert.equal(entry(again.s.ctx(), again.ids.staging).status, 'active');
+});
+
+test('a session start puts "still true?" to the user after everything else, and status counts them', () => {
+  const { s } = settled();
+  writeLocal(s.ctx().root, 'checkup', { last: ago(100) });
+  assert.match(s.run(['status']).stdout, /the memory checkup is due \(the last was 100 days ago\): 1 general advice, 3 to confirm: harnessmem tidy/);
+  const start = () => s.run(['hook', 'start', '--format', 'claude'], { input: JSON.stringify({ cwd: s.home, source: 'startup' }) }).stdout;
+  const first = start();
+  assert.match(first, /4 memories may no longer earn their place \(1 general advice, 3 to confirm\)/);
+  assert.match(first, /1\. Reads like general advice[\s\S]*2\. Still loaded, and not confirmed in 180 days: "The staging database is called rag-staging for now\."[\s\S]*Still true: keep [0-9a-f]{8}[\s\S]*4\. Still loaded/);
+  assert.doesNotMatch(first, /services\/api/);
+  assert.doesNotMatch(start(), /checkup is due/, 'and not again for a fortnight');
+  // Nothing is held back while the questions wait.
+  assert.match(s.read('.codex/AGENTS.md'), /rag-staging for now/);
+});
+
+test('a change of model does not bring "still true?" forward: it keeps to the checkup', () => {
+  const { s } = settled();
+  s.write('.claude/settings.json', JSON.stringify({ model: 'model-a' }));
+  s.run(['hook', 'end-run'], { input: '{}' });
+  s.write('.claude/settings.json', JSON.stringify({ model: 'model-b' }));
+  const start = s.run(['hook', 'start', '--format', 'claude'], { input: JSON.stringify({ cwd: s.home, source: 'startup' }) }).stdout;
+  assert.match(start, /Claude Code now uses model-b \(it was model-a\)[\s\S]*1 memory may no longer earn its place \(1 general advice\)/);
+  assert.doesNotMatch(start, /Still loaded|to confirm/);
+  assert.equal(readLocal(s.ctx().root, 'checkup').offered, undefined, 'nothing was put to the user, so nothing counts toward the next checkup');
 });
