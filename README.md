@@ -52,7 +52,7 @@ Several accounts, a git remote between machines, cloud sessions, the MCP server 
 
 1. **Read.** Every harness's instruction and memory files are parsed into individual memories, one per bullet or paragraph. The same memory found in two places is stored once.
 2. **Store.** Each memory is a small Markdown file under `~/.harnessmem/`, with where it came from.
-3. **Check.** Contradictions, broken references and injection-shaped text are held back for you to review. Everything else carries on. Age alone never raises a flag.
+3. **Check.** Contradictions, broken references and injection-shaped text are held back for you to review. Everything else carries on. Age alone never raises a flag: every 90 days a checkup asks you about a few old memories, "still true?", and holds nothing back meanwhile.
 4. **Write.** Each harness gets one marked block with only what it does not already know, inside the budget.
 
 ```markdown

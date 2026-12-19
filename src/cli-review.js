@@ -4,7 +4,7 @@ import readline from 'node:readline/promises';
 import { syncAll } from './sync.js';
 import { MAIN } from './accounts.js';
 import { walkReview, waiting, heldWhy, origin } from './review.js';
-import { checkupItems, checkupCounts, checkupQuestions, kindLabel, period, markCheckup, tidyWhere, walkTidy, noteModels } from './tidy.js';
+import { checkupItems, checkupCounts, checkupQuestions, kindLabel, period, confirmDays, markCheckup, tidyWhere, walkTidy, noteModels, noteOffered, KINDS } from './tidy.js';
 import { readLocal } from './config.js';
 import { bold, dim, cyan, plural, showsHeld, shownText, isPerson, inView, stores } from './cli-common.js';
 import { printSync } from './cli-output.js';
@@ -82,12 +82,13 @@ export async function tidy(ctx, flags, opts) {
   const items = checkupItems(ctx, { reports });
   if (!items.length) {
     if (!opts.dryRun) markCheckup(ctx); // nothing left to ask: that is a finished checkup, whoever ran it
-    console.log(`Nothing to look at: no pin or memory left unused has gone ${days} days without a decision, and nothing loaded reads like general advice.`);
+    console.log(`Nothing to look at: no pin or memory left unused has gone ${days} days without a decision, nothing loaded reads like general advice, and no loaded memory is waiting to be confirmed.`);
     return 0;
   }
   if (!flags.list && !isPerson()) {
     // An agent ran this because the user asked for the checkup: give it the questions to put to the user.
     const shown = items.slice(0, 10);
+    try { noteOffered(ctx, shown); } catch { /* a store that cannot be written: a few more may be asked about */ }
     console.log(`Memory checkup: ${plural(items.length, 'memory', 'memories')} may no longer earn ${items.length === 1 ? 'its' : 'their'} place (${checkupCounts(items)}).`);
     console.log('Put each one below to the user in your harness\'s own question prompt (the tool that shows a multiple-choice question; in chat only if there is none): one question per memory, quoting it, with the options as its choices. Do not choose for them.');
     console.log('Record each answer by running: harnessmem <action> <id>\n');
@@ -96,7 +97,9 @@ export async function tidy(ctx, flags, opts) {
     return 0;
   }
   if (flags.list) {
-    for (const kind of ['pinned', 'general', 'unused']) {
+    // The list gives each id and the commands that answer for it, so these count as put to the user.
+    if (!opts.dryRun) try { noteOffered(ctx, items); } catch { /* as above */ }
+    for (const kind of KINDS) {
       const these = items.filter((i) => i.kind === kind);
       if (!these.length) continue;
       console.log(bold(kindLabel(kind, days, { plural: true })));
@@ -105,6 +108,7 @@ export async function tidy(ctx, flags, opts) {
     }
     console.log(dim(`${plural(items.length, 'memory', 'memories')} may no longer earn ${items.length === 1 ? 'its' : 'their'} place (${checkupCounts(items)}).`));
     console.log(dim('Stop loading: harnessmem on-demand <id>   Unpin: harnessmem unpin <id>   Keep, and stop asking: harnessmem load <id>   Drop: harnessmem forget <id>'));
+    if (items.some((i) => i.kind === 'unconfirmed')) console.log(dim(`Still true (not asked again for ${confirmDays(ctx)} days): harnessmem keep <id>   It changed: harnessmem rewrite <id> "<new wording>" --clean`));
     console.log(dim('Or go through them one by one: harnessmem tidy (in a terminal, or ask your agent to run it).'));
     return 0;
   }
@@ -112,7 +116,7 @@ export async function tidy(ctx, flags, opts) {
   const done = await walkTidy(ctx, { ask: (q) => rl.question(q), print: (line) => console.log(line) }, new Date(), { reports });
   rl.close();
   const said = [done.kept && `kept ${done.kept}`, done.onDemand && `set ${done.onDemand} to on demand`, done.pinned && `pinned ${done.pinned}`,
-    done.unpinned && `unpinned ${done.unpinned}`, done.loaded && `loaded ${done.loaded} again`, done.forgotten && `forgot ${done.forgotten}`].filter(Boolean);
+    done.unpinned && `unpinned ${done.unpinned}`, done.loaded && `loaded ${done.loaded} again`, done.reworded && `reworded ${done.reworded}`, done.forgotten && `forgot ${done.forgotten}`].filter(Boolean);
   console.log(said.length ? `\n${said.join(', ').replace(/^./, (c) => c.toUpperCase())}.` : '\nNothing changed.');
   console.log(dim(`The next checkup is in ${days} days.`));
   if (done.scopes.size) printSync(ctx, syncAll(ctx, opts), { ...opts, quiet: true });

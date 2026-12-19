@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+### Added
+
+- **The checkup asks "still true?" about a few old memories.** A memory that names something specific was never asked about again once it was loaded, so it could stay in every conversation after it stopped being true: the database was renamed, the migration finished. Each checkup now puts at most three such memories to you, the ones nobody has confirmed, pinned or reworded for two checkup periods (180 days), after its other questions. Those worded as temporary ("for now", "currently", "until"), or naming a date or a version, come first. Answer "still true" (not asked again for 180 days), "it changed" (give the new wording) or "no longer true" (forget it). Nothing is held back while a question waits, and no memory expires. `"checkup_still_true"` in `~/.harnessmem/config.json` sets how many (`0` switches the question off). See [the checkup](docs/COMMANDS.md#still-true).
+
 ## 0.8.1
 
 ### Fixed
