@@ -6,9 +6,13 @@
 //   general  loaded, but reads like general advice a current model may already follow;
 //   unused   loaded by no agent (on demand, or beyond every harness's budget) and not looked up for a while.
 // A memory that names something specific stays loaded, and none of the above asks about it again. It can
-// still stop being true (the database was renamed, the migration finished), so the checkup also asks
-//   unconfirmed   "still true?" about a few of the loaded memories nobody has confirmed for two periods.
-// Only a few: at most checkup_still_true (3) in one checkup, last in line, so the checkup stays short.
+// still stop being true (the database was renamed, the migration finished), so harnessmem also asks
+//   unconfirmed   "still true?" about loaded memories nobody has decided about for a while.
+// That question keeps its own, shorter rhythm and is spread thin on purpose. A memory is first asked about
+// 30 days after it was learned (checkup_still_true_days); each time it is confirmed it waits as long again
+// as it has already lasted, up to a year, so what keeps proving true is asked about less and less. And at
+// most checkup_still_true (3) are asked in any 30 days, the most overdue first, so memories learned on the
+// same day do not come due in a pile.
 // Nothing here decides on its own and nothing is held back: it only asks. While a checkup is due, a
 // session's agent is given a few of the questions to put to the user in its own question prompt (each
 // at most every two weeks), and `harnessmem tidy` asks the rest: in a terminal one answer each, or
@@ -27,8 +31,8 @@ const DAY = 24 * 3600 * 1000;
 const LOOKED_UP_DAYS = 30;
 /** A memory put to the user through an agent at session start is not put again from there for this long. */
 export const REMIND_DAYS = 14;
-/** A loaded memory is asked "still true?" once nobody has decided anything about it for this many checkup periods. */
-const CONFIRM_PERIODS = 2;
+/** However long a memory has proved true, it is asked about again after this many days at the latest. */
+const MAX_CONFIRM_DAYS = 360;
 /** The kinds of question, in the order they are asked. */
 export const KINDS = ['pinned', 'general', 'unused', 'unconfirmed'];
 // Sources that are not agents: what only they hold is loaded by no one.
@@ -52,36 +56,60 @@ function threshold(ctx, key) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/** Days without a decision before a loaded memory is asked "still true?": two checkup periods. */
-export const confirmDays = (ctx) => CONFIRM_PERIODS * period(ctx);
+/**
+ * Days before a loaded memory is first asked "still true?", and the length of one round of that question.
+ * The switch for the question is checkup_still_true, so a 0 here is read as the default.
+ */
+export const stillTrueDays = (ctx) => threshold(ctx, 'checkup_still_true_days') || DEFAULTS.checkup_still_true_days;
+
+/**
+ * How many days a memory goes before it is asked about again: as long as it had lasted when a person last
+ * decided about it, and never less than the base or more than a year. Learned today and never confirmed,
+ * that is 30 days; confirmed at 30 days old, 30 more; confirmed again at 60, 60 more; then 120, 240, 360.
+ * It needs nothing stored beyond the two times every memory already has.
+ */
+export function confirmWait(ctx, created, decided) {
+  return Math.min(MAX_CONFIRM_DAYS, Math.max(stillTrueDays(ctx), Math.floor((decided - created) / DAY)));
+}
 
 /** Which accounts a list was made for, as a key: '' when it covers everything (a person running `tidy`). */
 const viewOf = (spaces) => (spaces ? [...spaces].sort().join('+') : '');
 
 /**
- * The "still true?" questions put to someone since the last checkup, as { id: view }: together they are the
- * few one checkup asks. Each account's sessions have their own few, so one account's questions do not use
- * up another's.
+ * The round of "still true?" questions that is open now: { at, ids: { id: view } }, or null once it is a base
+ * period old, when the next may begin. The few put to someone in one round are all that round asks, so an
+ * answered one is not replaced by the next in line; each account's sessions have their own few.
  */
-function offeredIn(saved) {
-  const o = saved.offered;
-  return o && o.since === (saved.last || '') && o.ids && typeof o.ids === 'object' && !Array.isArray(o.ids) ? o.ids : {};
+function openRound(ctx, saved, now) {
+  const r = saved.truth;
+  if (!r || !r.at || !r.ids || typeof r.ids !== 'object' || Array.isArray(r.ids)) return null;
+  return now.getTime() - Date.parse(r.at) < stillTrueDays(ctx) * DAY ? r : null;
 }
 
 /**
- * Record that these "still true?" questions were put to someone, with the means to answer. An answered one
- * drops out of the list, and without this the next oldest would take its place in the same checkup, and
- * the one after that, until the checkup had asked about everything.
+ * May a new round begin? One base period after the last began, or after the clock started. Cheap enough for
+ * every session start: it reads no memory.
  */
-export function noteOffered(ctx, items, spaces = null) {
+function roundDue(ctx, saved, now) {
+  if (!threshold(ctx, 'checkup_still_true')) return false;
+  const from = saved.truth && saved.truth.at ? saved.truth.at : saved.last;
+  return !!from && now.getTime() - Date.parse(from) >= stillTrueDays(ctx) * DAY;
+}
+
+/**
+ * Record that these "still true?" questions were put to someone, with the means to answer, in the round that
+ * is open, or in a new one that begins now. `begin` starts a round even with nothing to ask, so that the
+ * next look at the store comes a period later and not at every session start.
+ */
+export function noteOffered(ctx, items, spaces = null, now = new Date(), { begin = false } = {}) {
   const ids = items.filter((i) => i.kind === 'unconfirmed').map((i) => i.id);
-  if (!ids.length) return;
   const saved = readLocal(ctx.root, 'checkup');
-  const was = offeredIn(saved);
+  const open = openRound(ctx, saved, now);
+  const was = open ? open.ids : {};
   const fresh = ids.filter((id) => !(id in was));
-  if (!fresh.length) return;
+  if (!fresh.length && (open || !begin)) return;
   const view = viewOf(spaces);
-  writeLocal(ctx.root, 'checkup', { ...saved, offered: { since: saved.last || '', ids: { ...was, ...Object.fromEntries(fresh.map((id) => [id, view])) } } });
+  writeLocal(ctx.root, 'checkup', { ...saved, truth: { at: open ? open.at : now.toISOString(), ids: { ...was, ...Object.fromEntries(fresh.map((id) => [id, view])) } } });
 }
 
 // A "line" of budget is about 120 characters, as the loading order counts it (selectForBudget).
@@ -141,15 +169,15 @@ function loadedIds(reports) {
  * [{ kind, id, entry, copies: [{ scope, space, store, entry }] }]. The same memory stored for you and for a
  * project is one item. `reports` (from a sync just run) says what is loaded where; without them only a
  * memory set to on demand counts as loaded by no one. `spaces` limits it to what one account may see.
- * Last come a few "still true?" questions (unconfirmed): those worded as temporary first, then the ones
- * longest without a decision, and no more than checkup_still_true in one checkup, answered or not.
+ * Last come a few "still true?" questions (unconfirmed), each with `idle`, the days since anyone decided
+ * about it: those worded as temporary first, then the most overdue, and no more than checkup_still_true in
+ * one round (see openRound), answered or not.
  */
 export function checkupItems(ctx, { now = new Date(), reports = null, spaces = null } = {}) {
   const days = period(ctx);
   const lookups = readLocal(ctx.root, 'lookups');
   const within = (iso, d) => !!iso && now.getTime() - Date.parse(iso) < d * DAY;
   const loaded = reports ? loadedIds(reports) : null;
-  const long = CONFIRM_PERIODS * days;
   const most = threshold(ctx, 'checkup_still_true');
   const aging = [];
   const byId = new Map();
@@ -183,25 +211,29 @@ export function checkupItems(ctx, { now = new Date(), reports = null, spaces = n
     }
     // Specific, or a correction: it stays loaded, and what can still go wrong is that it stopped being true.
     const decided = Math.max(...all.map((e) => Date.parse(e.confirmed || e.created) || 0));
-    if (now.getTime() - decided >= long * DAY) aging.push({ kind: 'unconfirmed', ...item, decided, dated: datedSigns(item.entry.text).length > 0 });
+    const created = Math.min(...all.map((e) => Date.parse(e.created) || decided));
+    const idle = Math.floor((now.getTime() - decided) / DAY);
+    const overdue = idle - confirmWait(ctx, created, decided);
+    if (overdue >= 0) aging.push({ kind: 'unconfirmed', ...item, idle, overdue, dated: datedSigns(item.entry.text).length > 0 });
   }
   const order = { pinned: 0, general: 1, unused: 2 };
   items.sort((a, b) => order[a.kind] - order[b.kind] || a.entry.created.localeCompare(b.entry.created) || a.id.localeCompare(b.id));
   if (!most) return items;
-  aging.sort((a, b) => Number(b.dated) - Number(a.dated) || a.decided - b.decided || a.id.localeCompare(b.id));
-  // Those already put to someone in this checkup and still unanswered, then new ones while there is room.
-  const offered = offeredIn(readLocal(ctx.root, 'checkup'));
+  aging.sort((a, b) => Number(b.dated) - Number(a.dated) || b.overdue - a.overdue || a.id.localeCompare(b.id));
+  // Those already put to someone in this round and still unanswered, then new ones while the round has room.
+  const open = openRound(ctx, readLocal(ctx.root, 'checkup'), now);
+  const offered = open ? open.ids : {};
   const view = viewOf(spaces);
   const used = Object.values(offered).filter((v) => !view || !v || v === view).length;
   const few = [...aging.filter((i) => i.id in offered), ...aging.filter((i) => !(i.id in offered)).slice(0, Math.max(0, most - used))];
-  return [...items, ...few.map(({ decided, dated, ...item }) => item)];
+  return [...items, ...few.map(({ overdue, dated, ...item }) => item)];
 }
 
 /** What each kind of item is, for a heading (plural) or an item (singular). */
-export function kindLabel(kind, days, { plural = false, onDemand = false } = {}) {
+export function kindLabel(kind, days, { plural = false, onDemand = false, idle = 0 } = {}) {
   if (kind === 'pinned') return `Pinned, so loaded into every conversation whatever the budget`;
   if (kind === 'general') return `${plural ? 'Read' : 'Reads'} like general advice a current model may already follow`;
-  if (kind === 'unconfirmed') return `Still loaded, and not confirmed in ${CONFIRM_PERIODS * days} days`;
+  if (kind === 'unconfirmed') return `Still loaded, and not confirmed in ${plural || !idle ? 'a while' : `${idle} days`}`;
   return `${onDemand ? 'Kept on demand' : 'Loaded by none of your agents'}, and not looked up in ${days} days`;
 }
 
@@ -223,8 +255,7 @@ export function checkupState(ctx, items, now = new Date(), spaces = null) {
 
 /** A person went through the checkup (or chose not to, which is their answer too): the next is one period away. */
 export function markCheckup(ctx, now = new Date()) {
-  const { offered, ...rest } = readLocal(ctx.root, 'checkup'); // the next checkup has its own few "still true?" questions
-  writeLocal(ctx.root, 'checkup', { ...rest, last: now.toISOString() });
+  writeLocal(ctx.root, 'checkup', { ...readLocal(ctx.root, 'checkup'), last: now.toISOString() });
 }
 
 /** Start the clock the first time harnessmem runs, so the first checkup comes one period later, not at once. */
@@ -250,7 +281,7 @@ export function checkupQuestions(ctx, items, { days = period(ctx), first = 1 } =
     const stays = found && found.readOnly ? ` (it stays written in ${describeSource(e, found)}, which this repository commits)` : '';
     const also = (h) => (h ? `, and delete it from ${describeSource(e, h)}` : stays);
     const flag = (h) => (h ? ' --clean' : '');
-    out.push(`${first + i}. ${kindLabel(item.kind, days, { onDemand })}${item.kind === 'general' ? ', and loaded every time' : ''}: ${quote(e)} (from ${origin(e, ctx)}, ${tidyWhere(ctx, item)})`);
+    out.push(`${first + i}. ${kindLabel(item.kind, days, { onDemand, idle: item.idle })}${item.kind === 'general' ? ', and loaded every time' : ''}: ${quote(e)} (from ${origin(e, ctx)}, ${tidyWhere(ctx, item)})`);
     if (item.kind === 'pinned') {
       out.push(`   Keep it pinned: keep ${e.id}`, `   Unpin it, so it is loaded only when it fits the budget: unpin ${e.id}`,
         `   Load it only on demand${also(line)}: on-demand ${e.id}${flag(line)}`);
@@ -272,7 +303,8 @@ export function checkupQuestions(ctx, items, { days = period(ctx), first = 1 } =
  * in the harness's own question prompt, with the command that records each answer. A model change in a
  * harness's settings makes it due early, once. Each memory is asked about at most once every REMIND_DAYS
  * from here, and when nothing is left to ask the checkup counts as done. '' when there is nothing to say.
- * `preview` (harnessmem brief) shows what would be asked and records nothing.
+ * Between checkups, a round of "still true?" questions is put the same way when one is due, on its own and
+ * once (see openRound). `preview` (harnessmem brief) shows what would be asked and records nothing.
  */
 export function checkupPrompt(ctx, reports, cmd = 'harnessmem', { now = new Date(), preview = false, spaces = null, format = '' } = {}) {
   if (!checkupDays(ctx)) return '';
@@ -283,20 +315,27 @@ export function checkupPrompt(ctx, reports, cmd = 'harnessmem', { now = new Date
   }
   const when = checkupDue(ctx, now, spaces);
   const changes = modelChanges(ctx);
+  const round = roundDue(ctx, saved, now); // a new round of "still true?" may begin
   // Nothing due: no memory is looked at, so a session start stays quick however large the store is.
-  if (!when.due && !changes.length) return '';
-  // A change of model brings the questions forward. "Still true?" keeps to the checkup's own rhythm: it is
-  // not asked on that occasion, only when the checkup itself is due.
-  const items = checkupItems(ctx, { now, reports, spaces }).filter((i) => when.due || i.kind !== 'unconfirmed');
+  if (!when.due && !changes.length && !round) return '';
+  // "Still true?" keeps its own rhythm: it is asked when its round or the checkup is due, and a change of
+  // model does not bring it forward. A round on its own asks nothing else.
+  const onlyRound = !when.due && !changes.length;
+  const items = checkupItems(ctx, { now, reports, spaces })
+    .filter((i) => (i.kind === 'unconfirmed' ? when.due || round : !onlyRound));
   if (!items.length) {
     // Everything was answered (or nothing was left to ask): that was the checkup, and the next is a period away.
     // Brought forward only by growth, it is left as it was, so the regular one still comes on time.
     if (!preview && when.since >= checkupDays(ctx)) try { markCheckup(ctx, now); } catch { /* next time */ }
+    // No memory is waiting to be confirmed: the round begins empty, and the store is looked at again a period on.
+    if (!preview && round) try { noteOffered(ctx, [], spaces, now, { begin: true }); } catch { /* next time */ }
     return '';
   }
   const asked = preview ? {} : (saved.asked || {});
   const recent = (id) => asked[id] && now.getTime() - Date.parse(asked[id]) < REMIND_DAYS * DAY;
-  const fresh = items.filter((i) => !recent(i.id));
+  // A "still true?" question is put from here once in its round, answered or not; the rest at most every fortnight.
+  const open = preview ? null : openRound(ctx, saved, now);
+  const fresh = items.filter((i) => !recent(i.id) && !(i.kind === 'unconfirmed' && open && i.id in open.ids));
   if (!fresh.length) return '';
   const shown = fresh.slice(0, 4);
   if (!preview) {
@@ -304,7 +343,7 @@ export function checkupPrompt(ctx, reports, cmd = 'harnessmem', { now = new Date
       const keep = Object.fromEntries(Object.entries(asked).filter(([id]) => recent(id)));
       for (const i of shown) keep[i.id] = now.toISOString();
       writeLocal(ctx.root, 'checkup', { ...saved, asked: keep });
-      noteOffered(ctx, shown, spaces);
+      noteOffered(ctx, shown, spaces, now);
       if (changes.length) noteModels(ctx, { seen: true }); // told once; the user is asked through the agent below
     } catch { /* a read-only store only means it may be asked again */ }
   }
@@ -312,9 +351,12 @@ export function checkupPrompt(ctx, reports, cmd = 'harnessmem', { now = new Date
   const why = changes.length && !when.due
     ? `${changes.map((c) => `${HARNESSES[c.harness] || c.harness} now uses ${c.to} (it was ${c.from})`).join('; ')}, so some of what the user's agents are told may now go without saying`
     : `the user's memory checkup is due (${when.reason})`;
+  const one = items.length === 1;
   return [
-    `harnessmem: ${why}. ${items.length} ${items.length === 1 ? 'memory' : 'memories'} may no longer earn ${items.length === 1 ? 'its' : 'their'} place (${checkupCounts(items)}).`,
-    `At a natural pause, put each one below to the user in your harness's own question prompt${tool ? ` (here that is the \`${tool}\` tool)` : ' (the tool that shows the user a multiple-choice question)'}: one question per memory, quoting it, with the options listed as its choices. Do not paste or summarize this notice in the chat, and do not choose for them. If they would rather not now, run nothing: it is asked again in ${REMIND_DAYS} days.`,
+    onlyRound
+      ? `harnessmem: ${one ? 'one of the memories the user\'s agents are given has' : `${items.length} of the memories the user's agents are given have`} gone a while without being confirmed, and may no longer be true.`
+      : `harnessmem: ${why}. ${items.length} ${one ? 'memory' : 'memories'} may no longer earn ${one ? 'its' : 'their'} place (${checkupCounts(items)}).`,
+    `At a natural pause, put each one below to the user in your harness's own question prompt${tool ? ` (here that is the \`${tool}\` tool)` : ' (the tool that shows the user a multiple-choice question)'}: one question per memory, quoting it, with the options listed as its choices. Do not paste or summarize this notice in the chat, and do not choose for them. If they would rather not now, run nothing: it is asked again in ${onlyRound ? stillTrueDays(ctx) : REMIND_DAYS} days.`,
     `Record each answer by running: ${cmd} <action> <id>`,
     '',
     ...checkupQuestions(ctx, shown),
@@ -341,7 +383,7 @@ export async function walkTidy(ctx, io, now = new Date(), { batch = 5, reports =
   const items = checkupItems(ctx, { now, reports });
   const done = { kept: 0, onDemand: 0, pinned: 0, unpinned: 0, loaded: 0, reworded: 0, forgotten: 0, scopes: new Set() };
   if (!items.length) { markCheckup(ctx, now); return done; }
-  try { noteOffered(ctx, items); } catch { /* a walk cut short may then ask about a few more than it should */ }
+  try { noteOffered(ctx, items, null, now); } catch { /* a store that cannot be written: a few more may be asked about */ }
   io.print(`Memory checkup: ${items.length === 1 ? 'one memory' : `${items.length} memories`} may no longer earn ${items.length === 1 ? 'its' : 'their'} place.`);
   for (const kind of KINDS) {
     const n = items.filter((i) => i.kind === kind).length;
@@ -360,7 +402,7 @@ export async function walkTidy(ctx, io, now = new Date(), { batch = 5, reports =
     const keys = item.kind === 'unused' && onDemand ? KEYS.unusedOnDemand : KEYS[item.kind];
     const answers = new Set(['', ...[...keys.matchAll(/\[(\w)\]/g)].map((m) => m[1])]);
     io.print('');
-    io.print(`${n + 1} of ${items.length}. ${kindLabel(item.kind, days, { onDemand })}, ${tidyWhere(ctx, item)}:`);
+    io.print(`${n + 1} of ${items.length}. ${kindLabel(item.kind, days, { onDemand, idle: item.idle })}, ${tidyWhere(ctx, item)}:`);
     io.print(`   ${a.text.split('\n').join('\n   ')}\n   (${origin(a, ctx)})`);
     let key;
     do { key = (await io.ask(`   ${keys}\n   > `)).trim().toLowerCase(); } while (!answers.has(key));
@@ -375,7 +417,8 @@ export async function walkTidy(ctx, io, now = new Date(), { batch = 5, reports =
     if (key === 'k') {
       for (const c of item.copies) c.store.release(c.entry, '', now);
       done.kept++;
-      io.print(item.kind === 'unconfirmed' ? `   Confirmed. It is not asked about again for ${confirmDays(ctx)} days.` : `   Kept. It is not asked about again for ${days} days.`);
+      const wait = confirmWait(ctx, Math.min(...item.copies.map((c) => Date.parse(c.entry.created) || now.getTime())), now.getTime());
+      io.print(item.kind === 'unconfirmed' ? `   Confirmed. It is not asked about again for ${wait} days.` : `   Kept. It is not asked about again for ${days} days.`);
     } else if (key === 'e') {
       const results = item.copies.map((c) => resolve(ctx.root, c.store, c.entry, 'rewrite', { text: wording, now }));
       done.reworded++;

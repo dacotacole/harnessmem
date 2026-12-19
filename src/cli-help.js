@@ -13,7 +13,7 @@ Everyday
   harnessmem on-demand <id>    Stop loading it every time; agents search for it when they need it
                                (harnessmem load <id> undoes it; --clean also deletes its line from its file)
   harnessmem tidy              The memory checkup: go through pins, memories no agent uses, general advice
-                               a current model may already follow, and a few old ones to confirm as still
+                               a current model may already follow, and a few memories to confirm as still
                                true (--list prints them; --done ends this checkup without the rest)
   harnessmem brief --for <h>   Show what a harness is told at session start about this project
                                (claude, codex, grok-build, antigravity)

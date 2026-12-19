@@ -221,6 +221,9 @@ export function status(ctx, opts) {
   const checkup = checkupState(ctx, items);
   const tidy = checkup.due ? '' : tidyNotice(modelChanges(ctx), items.filter((i) => i.kind === 'general').length);
   if (tidy) console.log(dim(tidy));
+  // Said quietly, and only when the checkup's own line does not already count them.
+  const confirm = checkup.due ? 0 : items.filter((i) => i.kind === 'unconfirmed').length;
+  if (confirm) console.log(dim(`${confirm === 1 ? '1 memory has' : `${confirm} memories have`} gone a while without being confirmed as still true: harnessmem tidy`));
   const todo = attention(ctx, reports);
   if (checkup.due) todo.push(`the memory checkup is due (${checkup.reason}): ${checkupCounts(items)}: harnessmem tidy`);
   if (todo.length) console.log(`\n${bold('Needs attention')}\n${todo.map((l) => `  ${yellow('!')} ${l}`).join('\n')}`);
