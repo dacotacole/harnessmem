@@ -63,7 +63,7 @@ Always use pnpm, never npm.
 | `id` | First 8 hex characters of the SHA-256 of the normalized text. Normalizing strips a leading list marker, collapses whitespace, drops trailing `.` or `;` and lowercases, so the same memory found twice has one id. |
 | `status` | `active` (shared), `flagged` (held: conflict, out of date or reported), `quarantined` (held: possible injection), `retired` (its source no longer says it; returns if a source says it again) or `forgotten` (kept as a tombstone so it is not imported again; `harnessmem add` of the same text brings it back). |
 | `created` | ISO 8601 time the memory was first seen. |
-| `confirmed` | ISO 8601 time a person last decided about it: in review, in a checkup, or by pinning, unpinning, `on-demand` or `load`. The checkup does not ask about it again for a period, and does not ask whether it is still true for two. |
+| `confirmed` | ISO 8601 time a person last decided about it: in review, in a checkup, or by pinning, unpinning, `on-demand` or `load`. The checkup does not ask about it again for a period, and "still true?" waits as long again as the memory had lasted by then (30 days to a year). |
 | `source` | The harness it was first seen in, `you` for `harnessmem add`, or the MCP client's name. |
 | `source_file` | The file it was first seen in. For a note Claude Code keeps in a project's memory folder that joins your general preferences, the folder's name (which holds the project's full path) is replaced by a short hash, and the real path is kept in `local/sources.json`, and commands on this machine show that real path. |
 | `origin` | A short hash of the machine, and for a project the checkout, that imported it (a git worktree counts as the checkout it was made from). Only that origin may retire it. |

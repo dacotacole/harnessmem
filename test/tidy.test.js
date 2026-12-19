@@ -12,7 +12,7 @@ import { briefing } from '../src/brief.js';
 import { callTool } from '../src/mcp.js';
 import { slug } from '../src/adapters.js';
 import { DEFAULTS, readLocal, writeLocal } from '../src/config.js';
-import { checkupItems, checkupState, checkupPrompt, walkTidy, harnessModels, modelChanges, noteModels, tidyNotice } from '../src/tidy.js';
+import { checkupItems, checkupState, checkupPrompt, walkTidy, harnessModels, modelChanges, noteModels, tidyNotice, confirmWait } from '../src/tidy.js';
 import { startText } from '../src/start.js';
 
 const tidyCandidates = (ctx) => checkupItems(ctx).filter((i) => i.kind === 'general');
@@ -80,7 +80,9 @@ function ageAll(s, days = 100) {
 }
 
 const tidyable = (files = {}) => { const s = rawTidyable(files); s.run(['sync']); ageAll(s); return s; };
-const rawTidyable = (files) => sandbox({ ...files,
+// These are about the checkup's other questions, so "still true?" (which would also ask about the two
+// specific lines here, 100 days old) is switched off; it has its own tests further down.
+const rawTidyable = (files) => sandbox({ '.harnessmem/config.json': JSON.stringify({ checkup_still_true: 0 }), ...files,
   '.claude/CLAUDE.md': [
     '- Write clean, readable code.',
     '- Prefer small functions.',
@@ -289,7 +291,8 @@ const age = (ctx, text, days, fields = {}) => {
 };
 
 const crowded = () => {
-  const s = sandbox({ '.claude/CLAUDE.md': '- Always use pnpm, never npm.\n', '.codex/AGENTS.md': '# Codex\n', '.harnessmem/config.json': JSON.stringify({ budget_lines: 1 }) });
+  // "Still true?" is off here too: pnpm, loaded and 140 days old, would be asked about, and that has its own tests.
+  const s = sandbox({ '.claude/CLAUDE.md': '- Always use pnpm, never npm.\n', '.codex/AGENTS.md': '# Codex\n', '.harnessmem/config.json': JSON.stringify({ budget_lines: 1, checkup_still_true: 0 }) });
   s.run(['sync']);
   s.run(['add', '--pin', 'Deploys go through scripts/release.sh.']);
   s.run(['add', 'The staging database is called rag-staging.']);
@@ -420,8 +423,9 @@ test('memories over the budget and memories you set to on demand are named apart
   assert.doesNotMatch(block, /on demand/);
 });
 
-// "Still true?": a memory that names something specific stays loaded, so the checkup asks about a few of the
-// ones nobody has decided about for two periods. Few, and last, so that it stays a short checkup.
+// "Still true?": a memory that names something specific stays loaded, so harnessmem asks about it now and
+// then. First after 30 days, then less and less often while it keeps proving true, and only a few in any
+// 30 days, so the questions never arrive in a pile.
 const STAGING = 'The staging database is called rag-staging for now.';
 const settled = (config = null) => {
   const s = sandbox({
@@ -443,11 +447,18 @@ const settled = (config = null) => {
     staging: age(ctx, STAGING, 200),
     deploy: age(ctx, 'Deploys go through scripts/release.sh.', 300),
     api: age(ctx, 'The API lives in services/api.', 250),
-    e2e: age(ctx, 'Run the e2e suite with PW_HEADLESS=1 set.', 170),
+    e2e: age(ctx, 'Run the e2e suite with PW_HEADLESS=1 set.', 20),
     clean: age(ctx, 'Write clean, readable code.', 400),
   };
   return { s, ids };
 };
+const toConfirm = (s, opts = {}) => checkupItems(s.ctx(), { reports: syncAll(s.ctx(), { dryRun: true, offline: true }), ...opts }).filter((i) => i.kind === 'unconfirmed').map((i) => i.entry.text);
+/** Move the open round of "still true?" questions, and when each was last put to the user, `days` into the past. */
+const pastRound = (s, days) => {
+  const saved = readLocal(s.ctx().root, 'checkup');
+  writeLocal(s.ctx().root, 'checkup', { ...saved, truth: { ...saved.truth, at: ago(days) }, asked: Object.fromEntries(Object.keys(saved.asked || {}).map((id) => [id, ago(days)])) });
+};
+const startOf = (s) => s.run(['hook', 'start', '--format', 'claude'], { input: JSON.stringify({ cwd: s.home, source: 'startup' }) }).stdout;
 
 test('wording that ties a memory to a moment is told apart from a standing rule', () => {
   for (const [text, sign] of Object.entries({
@@ -464,41 +475,61 @@ test('wording that ties a memory to a moment is told apart from a standing rule'
   }
 });
 
-test('the checkup asks "still true?" about a few loaded memories nobody has confirmed for two periods', () => {
-  const { s, ids } = settled();
-  assert.equal(DEFAULTS.checkup_still_true, 3);
+test('"still true?" is asked about loaded memories 30 days old, a few at a time, the likeliest to have changed first', () => {
+  const { s } = settled();
+  assert.deepEqual([DEFAULTS.checkup_still_true_days, DEFAULTS.checkup_still_true], [30, 3]);
   assert.deepEqual(items(s), [
     ['general', 'Write clean, readable code.'],
     ['unconfirmed', STAGING],
     ['unconfirmed', 'Always use pnpm, never npm.'],
     ['unconfirmed', 'Deploys go through scripts/release.sh.'],
-  ], 'last in line; worded as temporary first, then longest without a decision; three at most; 170 days is not old enough');
-  // A decision within two periods counts, whichever it was; a pin or on demand is asked about in its own way, or not at all.
+  ], 'last in line; worded as temporary first, then the most overdue; three at most; 20 days is not old enough');
+  // A pin or on demand is asked about in its own way, or not at all.
   const ctx = s.ctx();
-  age(ctx, 'Always use pnpm, never npm.', 400, { confirmed: ago(100) });
   age(ctx, 'Deploys go through scripts/release.sh.', 300, { on_demand: true });
-  assert.deepEqual(items(s).filter(([k]) => k === 'unconfirmed').map(([, t]) => t), [STAGING, 'The API lives in services/api.']);
-  age(ctx, 'The API lives in services/api.', 250, { pinned: true });
-  assert.deepEqual(items(s).filter(([k]) => k !== 'general'), [['pinned', 'The API lives in services/api.'], ['unconfirmed', STAGING]]);
-  assert.ok(ids.e2e);
+  age(ctx, 'Always use pnpm, never npm.', 400, { pinned: true });
+  assert.deepEqual(items(s).filter(([k]) => k !== 'general'), [['pinned', 'Always use pnpm, never npm.'], ['unconfirmed', STAGING], ['unconfirmed', 'The API lives in services/api.']]);
 });
 
-test('checkup_still_true sets how many are asked, and 0 switches the question off', () => {
+test('each confirmation makes a memory wait as long again as it has lasted, up to a year', () => {
+  const { s } = settled({ checkup_still_true: 10 });
+  const ctx = s.ctx();
+  const day = 86400e3;
+  const wait = (decidedAt) => confirmWait(ctx, 0, decidedAt * day); // learned on day 0, last decided about on this day
+  assert.deepEqual([0, 30, 60, 120, 200, 500].map(wait), [30, 30, 60, 120, 200, 360], 'never confirmed: 30 days; then 30, 60, 120 … and a year at most');
+  // Learned 100 days ago and confirmed at 55 days old, 45 days ago: it waits 55, so not yet.
+  age(ctx, 'The API lives in services/api.', 100, { confirmed: ago(45) });
+  assert.ok(!toConfirm(s).includes('The API lives in services/api.'));
+  // Confirmed at 40 days old, 60 days ago: it waited its 40.
+  age(ctx, 'The API lives in services/api.', 100, { confirmed: ago(60) });
+  assert.ok(toConfirm(s).includes('The API lives in services/api.'));
+  // Confirmed 100 days ago at 300 days old: a memory that has lasted is left alone for longer.
+  age(ctx, 'Always use pnpm, never npm.', 400, { confirmed: ago(100) });
+  assert.ok(!toConfirm(s).includes('Always use pnpm, never npm.'));
+  // Any decision by a person counts as one, as it does for the rest of the checkup.
+  const id = idOf(ctx, 'Deploys go through scripts/release.sh.');
+  s.run(['keep', id]);
+  assert.ok(!toConfirm(s).includes('Deploys go through scripts/release.sh.'));
+  assert.ok(Date.now() - Date.parse(entry(s.ctx(), id).confirmed) < 60e3);
+});
+
+test('checkup_still_true sets how many are asked in a round, its days how soon, and 0 switches the question off', () => {
   const kinds = (s) => items(s).map(([k]) => k);
   assert.deepEqual(kinds(settled({ checkup_still_true: 1 }).s), ['general', 'unconfirmed']);
   assert.deepEqual(kinds(settled({ checkup_still_true: 0 }).s), ['general']);
   assert.deepEqual(kinds(settled({ checkup_still_true: 10 }).s), ['general', 'unconfirmed', 'unconfirmed', 'unconfirmed', 'unconfirmed']);
-  const bad = settled({ checkup_still_true: 'many' }).s;
-  assert.match(bad.run(['status']).stderr + bad.run(['status']).stdout, /"checkup_still_true" should be a number of memories, such as 3/);
+  assert.deepEqual(toConfirm(settled({ checkup_still_true_days: 350 }).s), ['Always use pnpm, never npm.']);
+  assert.deepEqual(toConfirm(settled({ checkup_still_true_days: 0 }).s).length, 3, '0 days is read as the default; the switch is checkup_still_true');
+  const bad = settled({ checkup_still_true: 'many', checkup_still_true_days: 'soon' }).s.run(['status']);
+  assert.match(bad.stderr + bad.stdout, /"checkup_still_true" should be a number of memories, such as 3/);
+  assert.match(bad.stderr + bad.stdout, /"checkup_still_true_days" should be a number of days, such as 30/);
 });
 
-test('an answered "still true?" question is not replaced by the next oldest until the next checkup', () => {
+test('an answered "still true?" question is not replaced by the next in line until the next round', () => {
   const { s, ids } = settled();
   const out = s.run(['tidy']).stdout; // an agent ran it: the questions are handed over, with the command for each answer
   assert.match(out, /^Memory checkup: 4 memories may no longer earn their place \(1 general advice, 3 to confirm\)\./);
-  assert.ok(out.includes([
-    `2. Still loaded, and not confirmed in 180 days: "${STAGING}" (from Claude Code, ~/.claude/CLAUDE.md, `,
-  ].join('')), out);
+  assert.ok(out.includes(`2. Still loaded, and not confirmed in 200 days: "${STAGING}" (from Claude Code, ~/.claude/CLAUDE.md, `), out);
   assert.ok(out.includes([
     `   Still true: keep ${ids.staging}`,
     `   It changed (ask them for the new wording), and delete it from ~/.claude/CLAUDE.md, line 2: rewrite ${ids.staging} "<their wording>" --clean`,
@@ -511,29 +542,31 @@ test('an answered "still true?" question is not replaced by the next oldest unti
   assert.equal(changed.status, 0, changed.stderr);
   assert.doesNotMatch(s.read('.claude/CLAUDE.md'), /release\.sh/, 'the old wording is gone from the file it came from');
   assert.match(s.read('.codex/AGENTS.md'), /Deploys go through scripts\/ship\.sh\./);
-  assert.deepEqual(items(s), [['general', 'Write clean, readable code.'], ['unconfirmed', 'Always use pnpm, never npm.']], 'the API memory waits for the next checkup');
-  assert.match(s.run(['tidy', '--list']).stdout, /Still loaded, and not confirmed in 180 days\n[0-9a-f]{8}  Always use pnpm, never npm\.[\s\S]*Still true \(not asked again for 180 days\): harnessmem keep <id>/);
+  assert.deepEqual(items(s), [['general', 'Write clean, readable code.'], ['unconfirmed', 'Always use pnpm, never npm.']], 'the API memory waits for the next round');
+  assert.match(s.run(['tidy', '--list']).stdout, /Still loaded, and not confirmed in a while\n[0-9a-f]{8}  Always use pnpm, never npm\.[\s\S]*Still true: harnessmem keep <id> {3}It changed: harnessmem rewrite <id>/);
   s.run(['keep', ids.pnpm]);
   s.run(['keep', ids.clean]);
   assert.match(s.run(['tidy']).stdout, /^Nothing to look at/);
-  // That was the checkup. The next one has its own few.
+  // Finishing the checkup does not open the next round either: that comes 30 days after this one began.
+  assert.deepEqual(items(s), []);
+  pastRound(s, 29);
+  assert.deepEqual(items(s), []);
+  pastRound(s, 31);
   assert.deepEqual(items(s), [['unconfirmed', 'The API lives in services/api.']]);
-  assert.equal(checkupState(s.ctx(), checkupItems(s.ctx())).due, false, 'and it is not due for another period');
 });
 
 test('one account\'s "still true?" questions do not use up another\'s', () => {
   const { s } = settled();
   const ctx = s.ctx();
-  const reports = syncAll(ctx, { dryRun: true, offline: true });
-  const asked = (spaces) => checkupItems(s.ctx(), { reports, spaces }).filter((i) => i.kind === 'unconfirmed').length;
-  // Three were put to the user in a work account's sessions since the last checkup.
+  const asked = (spaces) => toConfirm(s, { spaces }).length;
+  // Three were put to the user in a work account's sessions in this round.
   const saved = readLocal(ctx.root, 'checkup');
-  writeLocal(ctx.root, 'checkup', { ...saved, offered: { since: saved.last, ids: { aaaaaaaa: 'work', bbbbbbbb: 'work', cccccccc: 'work' } } });
+  writeLocal(ctx.root, 'checkup', { ...saved, truth: { at: ago(2), ids: { aaaaaaaa: 'work', bbbbbbbb: 'work', cccccccc: 'work' } } });
   assert.equal(asked(new Set(['main'])), 3, 'a personal session still has its own three');
   assert.equal(asked(new Set(['work'])), 0);
   assert.equal(asked(null), 0, 'a list over every account counts them all');
-  // A record from an earlier checkup counts for nothing.
-  writeLocal(ctx.root, 'checkup', { ...saved, offered: { since: ago(200), ids: { aaaaaaaa: '', bbbbbbbb: '', cccccccc: '' } } });
+  // A round that is over counts for nothing.
+  writeLocal(ctx.root, 'checkup', { ...saved, truth: { at: ago(31), ids: { aaaaaaaa: '', bbbbbbbb: '', cccccccc: '' } } });
   assert.equal(asked(null), 3);
 });
 
@@ -546,12 +579,12 @@ test('the checkup walk for "still true?": confirm, reword (the old line deleted 
   const done = await walkTidy(s.ctx(), { ask: async (q) => { asked.push(q); return answers.shift() ?? 'q'; }, print: (l) => printed.push(l) }, new Date(), { reports });
   assert.deepEqual({ ...done, scopes: [...done.scopes] }, { kept: 1, onDemand: 0, pinned: 0, unpinned: 0, loaded: 0, reworded: 1, forgotten: 1, scopes: ['user'] });
   const out = printed.join('\n');
-  assert.match(out, /Memory checkup: 4 memories may no longer earn their place\.\n  1  reads? like general advice[^\n]*\n  3  still loaded, and not confirmed in 180 days/);
-  assert.match(out, /2 of 4\. Still loaded, and not confirmed in 180 days, all projects:/);
+  assert.match(out, /Memory checkup: 4 memories may no longer earn their place\.\n  1  read like general advice[^\n]*\n  3  still loaded, and not confirmed in a while/);
+  assert.match(out, /2 of 4\. Still loaded, and not confirmed in 200 days, all projects:/);
   assert.match(asked[1], /\[k\] still true {2}\[e\] it changed {2}\[f\] no longer true, forget it {2}\[s\] skip {2}\[q\] quit/);
   assert.match(asked[2], /New wording: /);
   assert.match(asked[3], /It is still written in ~\/\.claude\/CLAUDE\.md, line 2:[\s\S]*Agents that read that file are still told the old wording\. Delete it there too\? \[y\/N\]/);
-  assert.match(out, /Confirmed\. It is not asked about again for 180 days\./);
+  assert.match(out, /Confirmed\. It is not asked about again for 360 days\./, 'pnpm has lasted 400 days, so it is left alone for the longest wait there is');
   const ctx = s.ctx();
   assert.equal(entry(ctx, ids.staging).status, 'forgotten');
   assert.equal(entry(ctx, idOf(ctx, 'The staging database is called rag-stage.')).status, 'active');
@@ -563,34 +596,62 @@ test('the checkup walk for "still true?": confirm, reword (the old line deleted 
   syncAll(s.ctx());
   assert.match(s.read('.codex/AGENTS.md'), /The staging database is called rag-stage\./);
   assert.doesNotMatch(s.read('.codex/AGENTS.md'), /rag-staging|release\.sh/);
+  assert.ok(!toConfirm(s).includes('The staging database is called rag-stage.'), 'the new wording is new: it is not asked about for 30 days');
   // An empty new wording changes nothing.
   const again = settled();
-  const left = await walkTidy(again.s.ctx(), { ask: async (q) => (/New wording/.test(q) ? '' : /general advice|\[o\]/.test(q) ? 's' : /it changed/.test(q) ? 'e' : 'q'), print: () => {} }, new Date(), { reports: syncAll(again.s.ctx(), { dryRun: true, offline: true }) });
+  const left = await walkTidy(again.s.ctx(), { ask: async (q) => (/New wording/.test(q) ? '' : /\[o\]/.test(q) ? 's' : /it changed/.test(q) ? 'e' : 'q'), print: () => {} }, new Date(), { reports: syncAll(again.s.ctx(), { dryRun: true, offline: true }) });
   assert.equal(left.reworded, 0);
   assert.equal(entry(again.s.ctx(), again.ids.staging).status, 'active');
 });
 
-test('a session start puts "still true?" to the user after everything else, and status counts them', () => {
+test('a round of "still true?" comes on its own every 30 days: three at session start, once, and nothing else with it', () => {
+  const { s, ids } = settled();
+  const ctx = s.ctx();
+  assert.doesNotMatch(startOf(s), /confirmed|checkup/, 'the clock has only just started');
+  assert.match(s.run(['status']).stdout, /3 memories have gone a while without being confirmed as still true: harnessmem tidy/, 'status says so quietly');
+  writeLocal(ctx.root, 'checkup', { last: ago(40) }); // 40 days in: the checkup is not due, a round is
+  const first = startOf(s);
+  assert.match(first, /harnessmem: 3 of the memories the user's agents are given have gone a while without being confirmed, and may no longer be true\./);
+  assert.match(first, /AskUserQuestion[\s\S]*If they would rather not now, run nothing: it is asked again in 30 days\./);
+  assert.match(first, /1\. Still loaded, and not confirmed in 200 days: "The staging database is called rag-staging for now\."[\s\S]*Still true: keep [0-9a-f]{8}[\s\S]*3\. Still loaded/);
+  assert.doesNotMatch(first, /general advice|Write clean|services\/api|4\. /, 'the checkup\'s other questions wait for the checkup, and the fourth memory for the next round');
+  assert.equal(startOf(s), '', 'once in a round, answered or not');
+  assert.match(s.read('.codex/AGENTS.md'), /rag-staging for now/, 'nothing is held back while the questions wait');
+  // Two are answered. Nothing takes their place in this round; the next has the one left, then the next in line.
+  s.run(['keep', ids.staging]);
+  s.run(['forget', ids.deploy]);
+  pastRound(s, 20);
+  assert.equal(startOf(s), '');
+  pastRound(s, 31);
+  const next = startOf(s);
+  assert.match(next, /harnessmem: 2 of the memories/);
+  assert.match(next, /Always use pnpm, never npm\.[\s\S]*The API lives in services\/api\./);
+  // With nothing old enough to ask about, the round begins empty and the store is not looked at again for 30 days.
+  const quiet = settled({ checkup_still_true_days: 500 }).s;
+  writeLocal(quiet.ctx().root, 'checkup', { last: ago(40) });
+  assert.equal(startOf(quiet), '');
+  assert.equal(startOf(settled({ checkup_still_true: 0 }).s), '');
+});
+
+test('when the checkup is due, "still true?" comes after its other questions, and status counts them', () => {
   const { s } = settled();
   writeLocal(s.ctx().root, 'checkup', { last: ago(100) });
   assert.match(s.run(['status']).stdout, /the memory checkup is due \(the last was 100 days ago\): 1 general advice, 3 to confirm: harnessmem tidy/);
-  const start = () => s.run(['hook', 'start', '--format', 'claude'], { input: JSON.stringify({ cwd: s.home, source: 'startup' }) }).stdout;
-  const first = start();
-  assert.match(first, /4 memories may no longer earn their place \(1 general advice, 3 to confirm\)/);
-  assert.match(first, /1\. Reads like general advice[\s\S]*2\. Still loaded, and not confirmed in 180 days: "The staging database is called rag-staging for now\."[\s\S]*Still true: keep [0-9a-f]{8}[\s\S]*4\. Still loaded/);
+  assert.doesNotMatch(s.run(['status']).stdout, /gone a while without being confirmed/, 'said once, not twice');
+  const first = startOf(s);
+  assert.match(first, /the user's memory checkup is due \(the last was 100 days ago\)\. 4 memories may no longer earn their place \(1 general advice, 3 to confirm\)/);
+  assert.match(first, /1\. Reads like general advice[\s\S]*2\. Still loaded, and not confirmed in 200 days: "The staging database is called rag-staging for now\."[\s\S]*4\. Still loaded/);
   assert.doesNotMatch(first, /services\/api/);
-  assert.doesNotMatch(start(), /checkup is due/, 'and not again for a fortnight');
-  // Nothing is held back while the questions wait.
-  assert.match(s.read('.codex/AGENTS.md'), /rag-staging for now/);
+  assert.doesNotMatch(startOf(s), /checkup is due/, 'and not again for a fortnight');
 });
 
-test('a change of model does not bring "still true?" forward: it keeps to the checkup', () => {
+test('a change of model does not bring "still true?" forward', () => {
   const { s } = settled();
   s.write('.claude/settings.json', JSON.stringify({ model: 'model-a' }));
   s.run(['hook', 'end-run'], { input: '{}' });
   s.write('.claude/settings.json', JSON.stringify({ model: 'model-b' }));
-  const start = s.run(['hook', 'start', '--format', 'claude'], { input: JSON.stringify({ cwd: s.home, source: 'startup' }) }).stdout;
+  const start = startOf(s);
   assert.match(start, /Claude Code now uses model-b \(it was model-a\)[\s\S]*1 memory may no longer earn its place \(1 general advice\)/);
   assert.doesNotMatch(start, /Still loaded|to confirm/);
-  assert.equal(readLocal(s.ctx().root, 'checkup').offered, undefined, 'nothing was put to the user, so nothing counts toward the next checkup');
+  assert.equal(readLocal(s.ctx().root, 'checkup').truth, undefined, 'nothing was put to the user, so no round has begun');
 });

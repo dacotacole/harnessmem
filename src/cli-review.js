@@ -4,7 +4,7 @@ import readline from 'node:readline/promises';
 import { syncAll } from './sync.js';
 import { MAIN } from './accounts.js';
 import { walkReview, waiting, heldWhy, origin } from './review.js';
-import { checkupItems, checkupCounts, checkupQuestions, kindLabel, period, confirmDays, markCheckup, tidyWhere, walkTidy, noteModels, noteOffered, KINDS } from './tidy.js';
+import { checkupItems, checkupCounts, checkupQuestions, kindLabel, period, markCheckup, tidyWhere, walkTidy, noteModels, noteOffered, KINDS } from './tidy.js';
 import { readLocal } from './config.js';
 import { bold, dim, cyan, plural, showsHeld, shownText, isPerson, inView, stores } from './cli-common.js';
 import { printSync } from './cli-output.js';
@@ -108,7 +108,7 @@ export async function tidy(ctx, flags, opts) {
     }
     console.log(dim(`${plural(items.length, 'memory', 'memories')} may no longer earn ${items.length === 1 ? 'its' : 'their'} place (${checkupCounts(items)}).`));
     console.log(dim('Stop loading: harnessmem on-demand <id>   Unpin: harnessmem unpin <id>   Keep, and stop asking: harnessmem load <id>   Drop: harnessmem forget <id>'));
-    if (items.some((i) => i.kind === 'unconfirmed')) console.log(dim(`Still true (not asked again for ${confirmDays(ctx)} days): harnessmem keep <id>   It changed: harnessmem rewrite <id> "<new wording>" --clean`));
+    if (items.some((i) => i.kind === 'unconfirmed')) console.log(dim('Still true: harnessmem keep <id>   It changed: harnessmem rewrite <id> "<new wording>" --clean'));
     console.log(dim('Or go through them one by one: harnessmem tidy (in a terminal, or ask your agent to run it).'));
     return 0;
   }

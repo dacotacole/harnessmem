@@ -10,7 +10,7 @@ A flag you stop reading is worse than no flag, so the bar is high. Only three th
 | Out of date | A project memory names a path that the repository's history once contained and that is now gone | "Handlers live in `src/handlers`." |
 | Reported | An agent says, with a specific reason, that a memory was wrong when it relied on it | via the `memory_flag` tool |
 
-Age alone never raises a flag, and memories never expire. An old memory is only ever asked about: the [checkup](COMMANDS.md#still-true) puts a few of the ones longest without a decision to you as "still true?", and holds nothing back while it waits. Similar wording does not raise one either: "Use pnpm" next to "Use pnpm for installs" is left alone.
+Age alone never raises a flag, and memories never expire. A memory nobody has decided about for a while is only ever asked about: every 30 days a few of them are put to you as ["still true?"](COMMANDS.md#still-true), and nothing is held back while a question waits. Similar wording does not raise one either: "Use pnpm" next to "Use pnpm for installs" is left alone.
 
 A flagged memory is **withdrawn from every harness** until you decide, and the block says what topic is under review so an agent asks instead of guessing. Everything else keeps working; you can ignore the review list for as long as you like.
 
