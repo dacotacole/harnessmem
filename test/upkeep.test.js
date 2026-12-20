@@ -83,3 +83,18 @@ test('every command in the help text is documented in docs/COMMANDS.md', () => {
   const missing = commands.filter((c) => !readme.includes(`harnessmem ${c}`));
   assert.deepEqual(missing, []);
 });
+
+test('a terminal or agent that sets FORCE_COLOR does not change what the tests see', () => {
+  // Node warns on stderr when NO_COLOR and FORCE_COLOR are both set. The tests start every harnessmem with
+  // NO_COLOR, so a FORCE_COLOR inherited from whoever runs the suite would fail each test that reads stderr.
+  process.env.FORCE_COLOR = '1';
+  try {
+    const s = sandbox();
+    assert.equal(s.env.FORCE_COLOR, undefined);
+    const help = s.run(['help']);
+    assert.equal(help.status, 0);
+    assert.equal(help.stderr, '');
+  } finally {
+    delete process.env.FORCE_COLOR;
+  }
+});

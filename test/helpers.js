@@ -13,6 +13,9 @@ export const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..',
 // temporary folder lands there too, and so does every harnessmem the tests start.
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harnessmem-test-')));
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = TMP;
+// Node writes a warning to stderr when NO_COLOR and FORCE_COLOR are both set, and the tests set NO_COLOR for
+// every harnessmem they start. Some terminals and agents set FORCE_COLOR, which must not change what a test sees.
+delete process.env.FORCE_COLOR;
 process.on('exit', () => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* left for the system to clear */ } });
 
 /** A throwaway home directory with the given files in it. */
@@ -37,6 +40,7 @@ export function sandbox(files = {}) {
   delete env.CLAUDE_CONFIG_DIR;
   delete env.CODEX_HOME;
   delete env.T3CODE_HOME;
+  delete env.FORCE_COLOR; // set again by a test since this file was loaded: see the note above
   // Which agent happens to be running the suite must not change what harnessmem prints.
   for (const k of Object.keys(env)) if (k === 'CLAUDECODE' || k.startsWith('CODEX_SANDBOX')) delete env[k];
   /** Run the real command line. Returns { status, stdout, stderr }. */
