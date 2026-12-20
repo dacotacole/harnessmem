@@ -14,7 +14,8 @@ export const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..',
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harnessmem-test-')));
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = TMP;
 // Node writes a warning to stderr when NO_COLOR and FORCE_COLOR are both set, and the tests set NO_COLOR for
-// every harnessmem they start. Some terminals and agents set FORCE_COLOR, which must not change what a test sees.
+// every harnessmem they start. `node --test` run in a terminal sets FORCE_COLOR for each test file it starts
+// (so does a shell or an agent that wants colour), and that must not change what a test sees.
 delete process.env.FORCE_COLOR;
 process.on('exit', () => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* left for the system to clear */ } });
 
