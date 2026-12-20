@@ -84,9 +84,10 @@ test('every command in the help text is documented in docs/COMMANDS.md', () => {
   assert.deepEqual(missing, []);
 });
 
-test('a terminal or agent that sets FORCE_COLOR does not change what the tests see', () => {
+test('running the tests in a terminal, where FORCE_COLOR is set, does not change what they see', () => {
   // Node warns on stderr when NO_COLOR and FORCE_COLOR are both set. The tests start every harnessmem with
-  // NO_COLOR, so a FORCE_COLOR inherited from whoever runs the suite would fail each test that reads stderr.
+  // NO_COLOR, and `node --test` in a terminal sets FORCE_COLOR for each test file, which would fail every
+  // test that reads stderr: `npm publish`, typed at a terminal, runs the tests exactly that way.
   process.env.FORCE_COLOR = '1';
   try {
     const s = sandbox();
