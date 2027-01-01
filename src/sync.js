@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnGit } from './run.js';
 import { Store, isPrivateNote, isAgentsOwn, storeIndex, SESSION } from './store.js';
-import { agentsMemory, sessionOf } from './codex.js';
-import { userFiles, projectFiles, claudeFiles, codexAccountFile, singleFiles, projectKey, projectIdentity, mainCheckout, originUrl, worktreesOf } from './adapters.js';
+import { sessionOf } from './codex.js';
+import { agentsMemory } from './agents.js';
+import { scopedRule, userFiles, projectFiles, claudeFiles, codexAccountFile, singleFiles, projectKey, projectIdentity, mainCheckout, originUrl, worktreesOf } from './adapters.js';
 import { loadAccounts, MAIN } from './accounts.js';
 import { DEFAULTS, loadConfig, readLocal, writeLocal, updateConfig, syncedProjects, machineId, writesProject } from './config.js';
 import { createHash } from 'node:crypto';
@@ -123,7 +124,7 @@ function buildScopes(ctx) {
     // An account kept apart from the rest has a store of its own, so nothing is shared by accident.
     ...accounts.spaces.map((space) => ({ name: 'user', space, storeDir: path.join(root, 'spaces', space), files: userFiles(home, [], false, promoted, { slots: inSpace(space), space, promote }), base: home })),
     ...(project
-      ? [{ name: 'project', ...resolved, storeDir: path.join(root, 'projects', resolved.key), files: projectFiles(home, project, { promote, slots: accepted.filter((s) => s.harness === 'claude-code' || (s.harness === 'codex' && s.space === MAIN)) }), base: project }]
+      ? [{ name: 'project', ...resolved, storeDir: path.join(root, 'projects', resolved.key), files: projectFiles(home, project, { promote, slots: accepted.filter((s) => s.harness === 'claude-code' || (s.harness === 'codex' && s.space === MAIN)), held: accounts.held }), base: project }]
       : []),
   ];
 }
@@ -369,6 +370,8 @@ function readMemories(f, { project = null, home, worktree = false, known = () =>
         else for (const it of parseItems(staleRaw, { known: known(file) })) out.push({ ...it, file, knownOnly: true });
       }
       if (raw === null) continue;
+      const scoped = f.scopeOf ? f.scopeOf(raw) : '';
+      if (scoped === null) continue;
       if (f.whole) {
         const text = stripFrontmatter(raw).trim();
         const head = raw.slice(0, raw.length - stripFrontmatter(raw).length);
@@ -380,7 +383,7 @@ function readMemories(f, { project = null, home, worktree = false, known = () =>
         const title = desc ? desc[1].trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1').replace(/\\"/g, '"') : '';
         if (normalize(text).length >= 4) out.push({ text, section: title, title, file, kind });
       } else {
-        for (const it of parseItems(raw, { known: known(file) })) out.push({ ...it, file });
+        for (const it of parseItems(raw, { known: known(file) })) out.push({ ...it, text: scopedRule(scoped, it.text), file });
       }
     }
     return out;
@@ -483,7 +486,7 @@ export function syncScope(ctx, scope, opts = {}) {
   const originOf = (checkout) => createHash('sha256').update(`${machine}|${checkout}`).digest('hex').slice(0, 8);
   const worktree = scope.name === 'project' && mainCheckout(ctx.project) !== ctx.project;
   const origin = originOf(scope.name === 'project' ? mainCheckout(ctx.project) : '');
-  // Codex's own notes are this machine's, not a checkout's: every clone of a project here reads the same ones.
+  // What an agent keeps for itself is this machine's, not a checkout's: every clone of a project here reads the same.
   const shared = originOf('');
   // Earlier versions recorded a worktree by its own path; what one of this checkout's worktrees imported is this checkout's too.
   const ours = new Set([origin, shared, ...(scope.name === 'project' ? worktreesOf(ctx.project).map(originOf) : [])]);
@@ -557,8 +560,8 @@ export function syncScope(ctx, scope, opts = {}) {
     for (const m of found) {
       const id = idOf(m.text);
       // What an agent wrote for itself is still the agent's when the user lists its folder as a source (extra_sources).
-      const own = !!f.reader || (f.harness === 'extra' && agentsMemory(m.file));
-      if (!f.foreign) { knows(f.harness).add(id); if (f.profile) knowsBy(f.profile).add(id); }
+      const own = !!f.own || (f.harness === 'extra' && agentsMemory(m.file));
+      if (!f.foreign && !f.partial) { knows(f.harness).add(id); if (f.profile) knowsBy(f.profile).add(id); }
       if (m.imported || m.knownOnly) continue;
       if (inFile.has(recorded(f, m.file))) inFile.get(recorded(f, m.file)).add(id); // a file understood only in part is not listed there
       if (!seenAt.has(id) || (seenAt.get(id).own && !own)) seenAt.set(id, { file: recorded(f, m.file), harness: f.harness, own });
@@ -589,8 +592,8 @@ export function syncScope(ctx, scope, opts = {}) {
   if (!dryRun && inProject) inProject.save();
   if (!dryRun && Object.keys(local).length) { try { writeLocal(ctx.root, 'sources', { ...readLocal(ctx.root, 'sources'), ...local }); } catch { /* only --clean needs it */ } }
 
-  // Forgotten (on another machine, perhaps) but still written in a file a harness here reads. Codex's own notes are
-  // left out: nobody can take a line out of those for good but Codex.
+  // Forgotten (on another machine, perhaps) but still written in a file a harness here reads. What an agent keeps for
+  // itself is left out: nobody can take a line out of that for good but the agent.
   report.stillWritten = store.byStatus('forgotten').filter((e) => seenAt.has(e.id) && !seenAt.get(e.id).own).map((e) => ({ entry: e, ...seenAt.get(e.id) }));
 
   // A memory whose own source no longer says it is withdrawn: the line was edited or deleted, or
@@ -715,7 +718,9 @@ export function syncScope(ctx, scope, opts = {}) {
     const entries = rules.filter((e) => !has.has(e.id) && (shareable || !e.personal) && !(isAgentsOwn(e) && (committed || apart)) && !superseded.has(e.source_file));
     report.withheld = Math.max(report.withheld, rules.filter((e) => !has.has(e.id) && e.personal && !isAgentsOwn(e) && !shareable).length);
     if (f.harness === 'agents-md') agentsMd = new Set(entries.map((e) => e.id));
-    if (!entries.length && !present) continue; // never create a file just to say something is under review
+    // Grok's terminal is the one agent that reads a user-level file and can be told nothing when a session starts.
+    const projects = f.harness === 'grok' && f.mode === 'owned' && scope.space === MAIN && (entries.length || exists(path.join(ctx.root, 'projects'))) ? display(ctx, path.join(ctx.root, 'projects')) : '';
+    if (!entries.length && !present && !projects) continue; // never create a file just to say something is under review
 
     const { loaded, onDemand, lines } = selectForBudget(entries, budget, usage);
     const before = present ? readGuidance(f.path) : '';
@@ -728,7 +733,7 @@ export function syncScope(ctx, scope, opts = {}) {
     // one that accounts kept apart both read say it of what an agent wrote for itself in one of them.
     const open = review.filter((i) => !i.entries.some((e) => (committed && e.personal) || (apart && isAgentsOwn(e))));
     const more = loaded.length || overflow || (!committed && open.length) || pointer ? onDemand.length : 0;
-    const block = renderBlock(loaded, { more, where, review: open.length, topics: topicsOf(open), pointer });
+    const block = renderBlock(loaded, { more, where, review: open.length, topics: topicsOf(open), pointer, projects });
     let after;
     if (f.mode === 'owned') after = block ? f.header + '\n' + block + '\n' : '';
     else after = applyBlock(before, block, { known });

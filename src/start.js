@@ -4,7 +4,7 @@ import path from 'node:path';
 import { accountPrompt } from './cards.js';
 import { reviewPrompt, quote } from './review.js';
 import { checkupPrompt } from './tidy.js';
-import { briefing } from './brief.js';
+import { briefing, preferences } from './brief.js';
 import { currentSlot, storeFor, MAIN } from './accounts.js';
 import { forgottenElsewhere } from './sync.js';
 import { HARNESSES } from './adapters.js';
@@ -49,11 +49,12 @@ export function startText(ctx, reports, format, { resumed = false, preview = fal
   const review = quiet ? '' : reviewPrompt(ctx, cmd, now, format, { oncePerDay, spaces });
   const checkup = quiet ? '' : checkupPrompt(ctx, reports, cmd, { now, preview, spaces, format });
   const rules = quiet ? '' : projectRules(ctx, spaces);
+  const wants = quiet ? '' : preferences(ctx, reports, format);
   const notes = quiet ? '' : briefing(ctx, reports, format, space);
   // A forget made on another machine cannot reach a line in this machine's own files; only the user can remove it.
   const forgotten = quiet ? '' : forgottenElsewhere(ctx, reports).map((w) =>
     `harnessmem: the user's memory ${w.entry.id} was forgotten on another machine, but it is still written in ${w.file} here, so ${HARNESSES[w.harness] || w.harness} still reads it. Tell the user; ${readOnlyAt(ctx, w.file)
       ? 'that file is committed to this repository, which harnessmem only reads, so they remove the line themselves (or run `harnessmem project on` first).'
       : `\`${cmd} forget ${w.entry.id} --clean\` removes it from that file.`}`).join('\n');
-  return { text: [card, forgotten, review, checkup, rules, notes].filter(Boolean).join('\n\n'), card, review, checkup, rules, notes, here, space };
+  return { text: [card, forgotten, review, checkup, wants, rules, notes].filter(Boolean).join('\n\n'), card, review, checkup, rules, notes, here, space };
 }

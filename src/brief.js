@@ -9,9 +9,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HARNESSES, harnessId } from './adapters.js';
 import { selectForBudget } from './flags.js';
+import { bulletOf } from './parse.js';
 import { DEFAULTS, readLocal } from './config.js';
 import { display, hidePath } from './sync.js';
-import { isPrivateNote, isAgentsOwn, titleOf, clip } from './store.js';
+import { isPrivateNote, isAgentsOwn, titleOf, clip, SESSION } from './store.js';
 import { MAIN } from './accounts.js';
 
 /** A hook format, the harness it belongs to, and whose files that harness reads. */
@@ -74,6 +75,30 @@ export function unseen(reports, format, project, space = MAIN) {
   }
   // A rule the user moved to this project only is told as a rule (projectRules in start.js), not as background.
   return report.active.filter((e) => !has.has(e.id) && isPrivateNote(e) && (space === MAIN || !isAgentsOwn(e)) && !(e.settled || []).some((k) => k.startsWith('only-here:')));
+}
+
+/**
+ * The user's own preferences, for an app that keeps its user rules where harnessmem cannot write them (the Grok Build
+ * app, once Cursor): without this, what the user taught their other agents would reach it only in projects that are
+ * switched on. The same rules, within the same budget, that other agents find in their user-level file. '' for the rest.
+ */
+export function preferences(ctx, reports, format) {
+  if (format !== 'cursor') return '';
+  const user = reports.find((r) => r.scope === 'user' && (r.space || 'main') === 'main');
+  if (!user) return '';
+  const project = reports.find((r) => r.scope === 'project');
+  const has = new Set(project ? readsFor(format, ctx.project).flatMap((h) => [...(project.known.get(h) || []), ...(project.delivered.get(h) || [])]) : []);
+  const entries = user.active.filter((e) => !has.has(e.id) && (e.kind !== SESSION || e.pinned));
+  const budget = Number(ctx.config.budget_lines) > 0 ? Number(ctx.config.budget_lines) : DEFAULTS.budget_lines;
+  const { loaded, onDemand } = selectForBudget(entries, budget, readLocal(ctx.root, 'usage'));
+  if (!loaded.length) return '';
+  const dir = display(ctx, user.store.dir);
+  return [
+    `harnessmem: what the user wants in every project, as they told their other coding agents. Follow ${loaded.length === 1 ? 'it' : 'these'} like the user's own rules; where this repository's files say otherwise, those win:`,
+    '',
+    ...loaded.map(bulletOf),
+    ...(onDemand.length ? ['', `${onDemand.length} more: search ${dir}/INDEX.md when a topic is not covered above.`] : []),
+  ].join('\n');
 }
 
 /**

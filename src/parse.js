@@ -78,9 +78,10 @@ const OWN_LINES = [
   /^\d+ more (?:memory is|memories are) kept on demand: /, // what earlier versions wrote
   /^\d+ (?:memory is|memories are) under review and not shown\./,
   /^Private project notes from the owner's other coding agents are on the `/,
+  /^What the user's other agents noted about a project is in `/,
 ];
 const ownLine = (text) => OWN_LINES.some((re) => re.test(text));
-const LABEL = /^\*\*[^*\n]+\*\*: /;
+const LABEL = /^\*\*[^\n]+?\*\*: /;
 
 /**
  * How far a block whose end marker was lost really reaches. Only lines harnessmem certainly wrote count:
@@ -272,11 +273,12 @@ export function bulletOf(e) {
  * memories do).
  * notes: { more, where } memories not loaded here (over the budget, or set to on demand) and the folder they are in;
  *        { review, topics } memories held back until a person reviews them;
- *        { pointer } where cloud sessions find this project's private notes.
+ *        { pointer } where cloud sessions find this project's private notes;
+ *        { projects } where the notes about each project are, for an agent that cannot be told them at session start.
  */
 export function renderBlock(entries, notes = {}) {
-  const { more = 0, where = '', review = 0, topics = [], pointer = '' } = notes;
-  if (!entries.length && !more && !review && !pointer) return '';
+  const { more = 0, where = '', review = 0, topics = [], pointer = '', projects = '' } = notes;
+  if (!entries.length && !more && !review && !pointer && !projects) return '';
   const tier = (e) => (e.pinned ? 0 : e.kind === 'correction' ? 1 : 2);
   const body = entries.map((e, i) => [e, i]).sort((a, b) => tier(a[0]) - tier(b[0]) || a[1] - b[1]).map(([e]) => bulletOf(e));
   const tail = [];
@@ -284,6 +286,7 @@ export function renderBlock(entries, notes = {}) {
     tail.push(`${more} more ${more === 1 ? 'memory is' : 'memories are'} not loaded here: when a topic is not covered above, search \`${where}/INDEX.md\`, then read the \`<id>.md\` it names.`);
   }
   if (pointer) tail.push(pointer);
+  if (projects) tail.push(`What the user's other agents noted about a project is in \`${projects}/\`, in the folder named after its git remote (or its path). When you start work in one, read the \`INDEX.md\` there.`);
   if (review) {
     tail.push(`${review} ${review === 1 ? 'memory is' : 'memories are'} under review and not shown.` +
       (topics.length ? ` Ask before assuming anything about: ${topics.join('; ')}.` : ''));

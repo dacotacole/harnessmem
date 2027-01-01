@@ -5,14 +5,22 @@
 ### Added
 
 - **What Codex learns now reaches your other agents.** With Codex's own memories turned on, harnessmem reads them: your preferences go to every agent, and what it noted about a project (facts, or its latest session notes) is told to the others when a session starts there. Before, only Codex's `AGENTS.md` was read, so notes went from Claude Code to Codex and never back. There is nothing to set up. Notes that Codex imported from Claude Code are left out, Codex's files are never written, nothing from them goes into a file or branch of a repository, and a layout harnessmem does not recognise is skipped and named. If several machines share your store, update harnessmem on all of them: an older version does not know these notes apart from your own. See [Codex's own memories](docs/HARNESSES.md#codexs-own-memories).
+- **So does what the Grok Build terminal learns**, from its own memories about you and about a project, in both of its layouts. See [its own memories](docs/HARNESSES.md#the-grok-build-terminals-own-memories).
+- **And what you taught Antigravity with `/learn`**, along with the other rule files only Antigravity reads. A rule for some files only, or for one situation, says so when it is passed on. See [what Antigravity was taught](docs/HARNESSES.md#what-antigravity-was-taught).
+- **The Grok Build app (formerly Cursor) is given your preferences** when a session starts. Its user rules are not in a file harnessmem can write, so until now they reached it only in projects switched on with `harnessmem project on`.
+- **The Grok Build terminal has a session hook**, where Claude Code's does not already cover it, and its rules file says where the notes about each project are.
 - **[What it touches](README.md#what-it-touches)**: what harnessmem reads, writes, sends and runs, on one screen.
 
 ### Changed
 
+- With Grok's memory switched off (`[memory] enabled = false`), what its `MEMORY.md` holds is no longer passed on.
+- `hooks install grok` now means the Grok Build terminal, as `grok` does everywhere else. The app is `grok-build`.
 - Codex's session hooks have now been seen firing in real sessions, and the documentation says so. Codex also asks you to approve a new hook the next time it starts, so `/hooks` is no longer the only way.
 
 ### Fixed
 
+- **Grok's own boilerplate was shared as a memory.** The lines a new `~/.grok/memory/MEMORY.md` starts with ("This file is automatically managed by Grok's memory system…") were given to every other agent. They are taken back on the next sync. A note saved there with `/remember`, which Grok writes as a heading, was missed; it is read now.
+- **A session of the Grok Build terminal was logged as Claude Code's**, because Grok runs the hooks in Claude Code's settings. Since Grok shows a session nothing a hook prints, questions meant for you counted as asked there without anyone seeing them. Neither happens now.
 - **The end of a Codex or Grok Build session was logged as Claude Code's** in `harnessmem hooks status`. Hooks already installed are fixed without reinstalling, so Codex does not ask you to approve them again.
 - **A contradiction could settle itself.** When one of two rules under review was gone from its file for a moment and then came back, both were loaded. Nobody had decided, so the question is now open again.
 - **A heading that reads like an instruction to an agent** was passed on in front of a harmless memory. Headings and titles are now checked like the text, and left off, those already stored included.

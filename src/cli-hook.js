@@ -8,11 +8,11 @@ import { currentSlot } from './accounts.js';
 import { startCheckupClock, noteModels } from './tidy.js';
 import { readLocal, writeLocal } from './config.js';
 import * as git from './git.js';
-import { startOutput, command, logHook } from './hooks.js';
+import { startOutput, command, logHook, hasOwnHook } from './hooks.js';
 import { unseen } from './brief.js';
 import { startText } from './start.js';
 import { configProblem } from './cli-common.js';
-import { agentsMemory } from './codex.js';
+import { agentsMemory } from './agents.js';
 
 /**
  * What a harness pipes to a hook on stdin, if anything. Done as soon as a whole JSON payload is in (or stdin
@@ -43,7 +43,10 @@ function readStdin(ms = 1000) {
  * hook again whenever its command changes.
  */
 function speaker(input) {
-  if (process.env.CURSOR_PROJECT_DIR || 'workspace_roots' in input) return 'cursor';
+  if (process.env.GROK_HOOK_EVENT && input.hookEventName === process.env.GROK_HOOK_EVENT) return 'grok';
+  // Claude Code and Codex name the event "SessionStart" where the Grok Build app says "sessionStart": one of them started
+  // from the app inherits its environment, and is still itself.
+  if ('workspace_roots' in input || (process.env.CURSOR_PROJECT_DIR && /^session/.test(input.hook_event_name))) return 'cursor';
   if (!('transcript_path' in input)) return '';
   // Codex names each session's file rollout-<date>-<id>.jsonl, and says null for a session it keeps no file of.
   if (input.transcript_path === null) return process.env.CLAUDE_PROJECT_DIR ? '' : 'codex';
@@ -127,9 +130,11 @@ function runHook(ctx, event, format, seen) {
       try { cmd = command(); } catch { /* keep the plain name */ }
       // A check run by `harnessmem hooks check` shows what a session would be told, and marks nothing as asked.
       const checking = !!process.env.HARNESSMEM_CHECK;
-      const { text: brief, card, review, checkup, space } = startText(ctx, reports, format, { resumed: seen.source === 'resume', preview: checking, cmd });
+      // Grok's terminal throws away what a start hook prints: nothing is put to the user there, so nothing counts as asked.
+      const unheard = format === 'grok';
+      const { text: brief, card, review, checkup, space } = unheard ? { text: '' } : startText(ctx, reports, format, { resumed: seen.source === 'resume', preview: checking, cmd });
       // Settings that could not be used are said once, first, so the session can offer to fix them.
-      const text = [configProblem(ctx), brief].filter(Boolean).join('\n\n');
+      const text = unheard ? '' : [configProblem(ctx), brief].filter(Boolean).join('\n\n');
       if (text) console.log(startOutput(format, text));
       Object.assign(record, { ...(checking ? { check: true } : {}), notes: unseen(reports, format, ctx.project, space).length, review: !!review, ...(card ? { card: true } : {}), ...(checkup ? { checkup: true } : {}), output_chars: text.length });
     }
@@ -154,6 +159,13 @@ export async function hookEntry(event, named) {
     // or asked anything.
     if (agentsMemory(seen.dir || process.cwd())) { process.stdin.destroy(); return 0; }
     if (!named && event === 'end' && seen.from) format = seen.from;
+    // The Grok Build terminal and app also run the hooks in Claude Code's settings (and the terminal may run the app's).
+    // Such a run is theirs, whatever the command says; and where they have harnessmem's own hook, that one does the work.
+    // The end of a session goes on in a run of its own, which was told whose it is and is never looked at again.
+    if (event !== 'end-run' && ['grok', 'cursor'].includes(seen.from) && seen.from !== named && (!named || named === 'claude' || named === 'cursor')) {
+      format = seen.from;
+      if (hasOwnHook(process.env.HARNESSMEM_HOME_DIR || os.homedir(), format, event)) { process.stdin.destroy(); return 0; }
+    }
     let ctx = context(seen.dir ? { cwd: seen.dir } : {});
     // A session started in a parent folder may have moved into a project since: fall back to where the hook is running.
     if (seen.dir && !ctx.project) { const here = context({}); if (here.project) ctx = here; }

@@ -195,9 +195,10 @@ test('harness names mean the same thing in --only, brief --for and hooks install
   assert.match(s.run(['brief', '--for', 'grok-build'], { cwd: 'proj' }).stdout, /Grok Build \(Cursor\)/);
   const grok = s.run(['brief', '--for', 'grok'], { cwd: 'proj' });
   assert.notEqual(grok.status, 0);
-  assert.match(grok.stderr, /Grok Build terminal has no session hook \(the Grok Build app is grok-build\)/);
+  assert.match(grok.stderr, /Grok Build terminal gives a session nothing a hook prints.*\(the Grok Build app is grok-build\)/);
   assert.match(s.run(['hooks', 'install', 'claude-code', '--dry-run']).stdout, /Claude Code's session hook/);
-  assert.notEqual(s.run(['hooks', 'install', 'grok', '--dry-run']).status, 0);
+  assert.match(s.run(['hooks', 'install', 'grok', '--dry-run']).stdout, /the grok session hook: it is not on this machine/, 'the terminal, not the app');
+  assert.match(s.run(['hooks', 'install', 'cline', '--dry-run']).stderr, /Cline has no session hook\. hooks install takes: claude, codex, grok-build, antigravity, grok/);
   const help = s.run(['--help']).stdout.split('\n').find((l) => l.includes('--only'));
   assert.doesNotMatch(help, /ai-memory|cloud|extra|cline/);
 });

@@ -11,12 +11,16 @@
 // detect: harnessmem creates the file when one of these paths exists (the harness is installed)
 // fallback: when the file is missing the harness reads this one instead, so
 //        creating the file would hide the fallback's content from it; harnessmem leaves it alone
-// codex: one of the files Codex keeps its own memories in, read by codex.js; idle: Codex does not use that
+// reader: reads a file an agent keeps its own memories in (codex.js, grok.js); idle: the agent does not use that
 //        one here, so what it once taught is withdrawn
+// scopeOf: what a file's own header says about when its rules apply (see antigravityScope)
+// partial: only one of the two agents that share this name reads the file, so the other is still told what is in it
 // readsAgentsMd: the harness also loads AGENTS.md, so anything there is already known to it
 import fs from 'node:fs';
 import path from 'node:path';
 import { codexPreferences, codexProjectNotes } from './codex.js';
+import { grokPreferences, grokProjectNotes } from './grok.js';
+import { lint } from './lint.js';
 
 export const HARNESSES = {
   'claude-code': 'Claude Code',
@@ -88,14 +92,19 @@ export function worktreesOf(project) {
   return found;
 }
 
-/** The repository's origin, normalised (host/path, lower case, no scheme, user or .git), or '' when it has none. */
-export function originUrl(project) {
+/** The repository's origin exactly as git's settings have it, or ''. */
+function originAsWritten(project) {
   try {
     const cfg = fs.readFileSync(path.join(repository(project).gitDir, 'config'), 'utf8'); // a worktree shares its main checkout's remote
     const m = /\[remote "origin"\][^[]*?\burl\s*=\s*(\S+)/.exec(cfg);
-    if (m) return m[1].replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]*@/, '').replace(/\.git$/, '').replace(':', '/').toLowerCase();
+    if (m) return m[1];
   } catch { /* no git config */ }
   return '';
+}
+
+/** The repository's origin, normalised (host/path, lower case, no scheme, user or .git), or '' when it has none. */
+export function originUrl(project) {
+  return originAsWritten(project).replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]*@/, '').replace(/\.git$/, '').replace(':', '/').toLowerCase();
 }
 
 /** What a project is, exactly: its origin when it has one, otherwise its main checkout's path. */
@@ -167,17 +176,62 @@ export function claudeFiles(slot, project = null) {
 /** One Codex account's user-level file. */
 export const codexAccountFile = (slot) => ({ harness: 'codex', profile: slot.key, path: codexFile(slot.dir), mode: 'block', detect: [slot.dir] });
 
+/** One value from the header of a rule file: a word, a quoted text, a text folded over several lines, or a list. */
+function headerValue(lines, name) {
+  const at = lines.findIndex((l) => l.startsWith(`${name}:`));
+  if (at === -1) return '';
+  const first = lines[at].slice(name.length + 1).trim();
+  const more = lines.slice(at + 1);
+  const end = more.findIndex((l) => l.trim() && !/^\s/.test(l) && !l.startsWith('- '));
+  const below = (end === -1 ? more : more.slice(0, end)).map((l) => l.trim()).filter(Boolean);
+  const plain = (v) => (/^(["'])(.*)\1$/.exec(v.trim()) || ['', '', v.trim()])[2];
+  if (/^[>|][-+\d]*$/.test(first)) return below.join(' ');
+  if (!first) return below.every((l) => l.startsWith('- ')) ? below.map((l) => plain(l.slice(2))).join(', ') : '';
+  if (first.startsWith('[') && first.endsWith(']')) return first.slice(1, -1).split(',').map(plain).join(', ');
+  return /^["']/.test(first) ? plain(first) : [first.replace(/\s#.*$/, ''), ...below].join(' ').trim();
+}
+
+/**
+ * When a rule of Antigravity's applies, from the header of its file: '' for always, else a few words to put in front
+ * of the rule, or null for one that is not to be passed on: a rule the user calls up by hand, a file without a valid
+ * trigger, which Antigravity itself leaves out, or a condition too long to repeat with every rule (cut short it would
+ * say something else). https://antigravity.google/docs/rules
+ */
+export function antigravityScope(raw) {
+  const lines = raw.slice(0, 8192).replace(/^\uFEFF/, '').split(/\r?\n/);
+  const end = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+  if (end === -1) return null;
+  const value = (name) => headerValue(lines.slice(1, end), name);
+  const trigger = value('trigger');
+  if (trigger === 'always_on') return '';
+  const when = trigger === 'glob' ? value('globs') || value('glob') : trigger === 'model_decision' ? value('description') : '';
+  if (!when || when.length > 400 || lint(when).length) return null;
+  return trigger === 'glob' ? `For files matching ${when}` : `When this applies (${when})`;
+}
+
+/** A rule with the condition it applies under, as one text: whoever is told the one is told the other. */
+export const scopedRule = (scope, text) => (scope ? `${scope}: ${text}` : text);
+
+/** Is this a file in one of the folders Antigravity keeps rules in, each with its condition in a header? */
+export const antigravityRule = (file) => /[\\/](\.gemini[\\/]config|\.agents?)[\\/]rules[\\/]/.test(file);
+
+/** Is Gemini CLI here too? It shares ~/.gemini with Antigravity, and keeps a settings.json there. */
+const geminiCliHere = (home) => fs.existsSync(path.join(home, '.gemini', 'settings.json'));
+
 /** The user-level files of the agents that keep one set (opencode, Gemini, Copilot, Windsurf, Grok Build). */
 export function singleFiles(home) {
   const h = (...p) => path.join(home, ...p);
   return [
     { harness: 'opencode', path: h('.config', 'opencode', 'AGENTS.md'), mode: 'block', detect: [h('.config', 'opencode')], fallback: h('.claude', 'CLAUDE.md') },
     { harness: 'gemini', path: h('.gemini', 'GEMINI.md'), mode: 'block', detect: [h('.gemini')] },
+    // Where only Antigravity looks, and where its /learn command saves what it was taught for every project.
+    ...[['AGENTS.md'], ['config', 'AGENTS.md'], ['config', 'GEMINI.md']].map((f) => ({ harness: 'gemini', path: h('.gemini', ...f), mode: 'read', partial: geminiCliHere(home) })),
+    { harness: 'gemini', path: h('.gemini', 'config', 'rules'), mode: 'read', scopeOf: antigravityScope, partial: geminiCliHere(home) },
     { harness: 'copilot', path: h('.copilot', 'copilot-instructions.md'), mode: 'block', detect: [h('.copilot')] },
     { harness: 'windsurf', path: h('.devin', 'global_rules.md'), mode: 'block', detect: [h('.devin')] },
     { harness: 'windsurf', path: h('.codeium', 'windsurf', 'memories', 'global_rules.md'), mode: 'block' },
     { harness: 'grok', path: h('.grok', 'rules'), mode: 'read', skip: ['harnessmem.md'] },
-    { harness: 'grok', path: h('.grok', 'memory', 'MEMORY.md'), mode: 'read' },
+    ...grokPreferences(home),
     { harness: 'grok', path: h('.grok', 'rules', 'harnessmem.md'), mode: 'owned', header: '', detect: [h('.grok')] },
   ];
 }
@@ -186,7 +240,7 @@ export function singleFiles(home) {
  * The user-level files for one space. `slots` are the accounts (Claude Code, Codex) that belong to it;
  * `legacy` names agents whose default folder was not found, so their usual files are still listed.
  * Only the main space also reads ai-memory and extra sources, and holds the single-set harnesses
- * (minus `held`, those still waiting for a decision). `promote` false keeps what Codex noted about the user
+ * (minus `held`, those still waiting for a decision or left alone). `promote` false keeps what Codex noted about the user
  * with Codex, as it keeps Claude Code's with the project it was written in.
  */
 export function userFiles(home, extra = [], aiMemory = 'auto', project = null, { slots = null, legacy = ['claude-code', 'codex'], space = 'main', held = new Set(), promote = true } = {}) {
@@ -228,14 +282,14 @@ function geminiContextFiles(home, project) {
   return null;
 }
 
-export function projectFiles(home, project, { promote = true, slots = null } = {}) {
+export function projectFiles(home, project, { promote = true, slots = null, held = new Set() } = {}) {
   const h = (...p) => path.join(home, ...p);
   const p = (...q) => path.join(project, ...q);
   // GEMINI.md is shared by Gemini CLI and Antigravity. Antigravity also reads AGENTS.md; Gemini CLI reads it only when
   // its settings name it. With Gemini CLI there too (it keeps a settings.json) and not set to, GEMINI.md gets everything.
   const antigravity = [h('.gemini', 'config'), h('.gemini', 'antigravity-cli')].some((d) => fs.existsSync(d));
   const geminiFiles = geminiContextFiles(home, project);
-  const geminiCli = fs.existsSync(h('.gemini', 'settings.json'));
+  const geminiCli = geminiCliHere(home);
   const geminiReadsAgentsMd = geminiFiles ? geminiFiles.includes('AGENTS.md') : antigravity && !geminiCli;
   // Codex reads AGENTS.override.md instead of AGENTS.md when both are there; every other harness still reads AGENTS.md.
   const override = p('AGENTS.override.md');
@@ -254,6 +308,9 @@ export function projectFiles(home, project, { promote = true, slots = null } = {
     ...(slots || [{ key: 'claude-code', dir: h('.claude') }]).filter((s) => !s.harness || s.harness === 'claude-code').map((s) => (
       { harness: 'claude-code', profile: s.key, path: path.join(s.dir, 'projects', slug(mainCheckout(project)), 'memory'), mode: 'read', whole: true, personal: true, skip: ['MEMORY.md'], ...(promote ? { exceptType: 'user' } : {}) })),
     { harness: 'gemini', path: p('GEMINI.md'), mode: 'block', detect: [h('.gemini')], readsAgentsMd: geminiReadsAgentsMd },
+    // Antigravity's own folders in a project, where its /learn command saves what it was taught here. Read where Antigravity is.
+    ...(held.has('gemini') ? [] : ['AGENTS.md', 'GEMINI.md']).map((f) => ({ harness: 'gemini', path: p('.agents', f), mode: 'read', partial: geminiCli, idle: !antigravity })),
+    ...(held.has('gemini') ? [] : ['.agents', '.agent']).map((d) => ({ harness: 'gemini', path: p(d, 'rules'), mode: 'read', scopeOf: antigravityScope, partial: geminiCli, idle: !antigravity })),
     { harness: 'cursor', path: p('.cursorrules'), mode: 'read' },
     { harness: 'cursor', path: p('.cursor', 'rules'), mode: 'read', whole: true, skip: ['harnessmem.mdc'] },
     { harness: 'cursor', path: p('.cursor', 'rules', 'harnessmem.mdc'), mode: 'owned', header: CURSOR_HEADER, detect: [p('.cursor')], readsAgentsMd: true },
@@ -265,6 +322,7 @@ export function projectFiles(home, project, { promote = true, slots = null } = {
     { harness: 'grok', path: p('.grok', 'rules'), mode: 'read' },
     { harness: 'cline', path: p('.clinerules'), mode: 'read' },
     { harness: 'cline', path: p('.cline', 'rules'), mode: 'read' },
+    ...(held.has('grok') ? [] : grokProjectNotes(home, originAsWritten(project), [project, mainCheckout(project), ...worktreesOf(project)])),
     // What Codex noted for itself about this project, whichever of the user's accounts it was signed in to.
     ...(slots || [{ key: 'codex', harness: 'codex', dir: h('.codex') }]).filter((s) => s.harness === 'codex').flatMap(codexProjectNotes),
   ];

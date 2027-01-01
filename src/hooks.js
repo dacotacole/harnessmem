@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { writeFileAtomic, appendLine } from './disk.js';
 import { parseTree, member, append, remove, replace } from './jsonedit.js';
+import { tomlValue } from './toml.js';
 
 const LOG_LINES = 200;
 
@@ -385,9 +386,27 @@ const HARNESS_HOOKS = {
     // The format's version is written into a file harnessmem creates; an existing file's own is left alone.
     edit: (text, cmd, opts) => editHooks(text, ['sessionStart', 'sessionEnd'], false, cmd && {
       sessionStart: { command: `${cmd} hook start --format cursor`, timeout: START_TIMEOUT },
-      sessionEnd: { command: `${cmd} hook end`, timeout: 30 },
+      sessionEnd: { command: `${cmd} hook end --format cursor`, timeout: 30 },
     }, { ...opts, version: true }),
     emptied: (text) => text === append(NEW_FILE, parseTree(NEW_FILE), 'version', 1),
+  },
+  // The Grok Build terminal, unlike the Grok Build app above. It gives a session nothing a start hook prints, so this
+  // hook keeps the files in step and no more.
+  grok: {
+    label: 'Grok Build terminal',
+    file: (home) => path.join(home, '.grok', 'hooks', 'harnessmem.json'),
+    detect: (home) => [path.join(home, '.grok')],
+    // It also runs the hooks in Claude Code's settings, unless told not to: with harnessmem's there, it needs none here.
+    alsoIn(home) {
+      const set = (name) => tomlValue(path.join(home, '.grok', 'config.toml'), name);
+      // Not once Grok has copied Claude Code's settings into its own, either.
+      return set('compat.claude.hooks') === 'false' || set('claude_compat.imported') === 'true' ? [] : [path.join(home, '.claude', 'settings.json')];
+    },
+    covered: (home) => HARNESS_HOOKS.grok.alsoIn(home).some((f) => { try { return mentionsOurs(fs.readFileSync(f, 'utf8')); } catch { return false; } }),
+    edit: (text, cmd, opts) => editHooks(text, ['SessionStart', 'SessionEnd'], true, cmd && {
+      SessionStart: { type: 'command', command: `${cmd} hook start --format grok`, timeout: START_TIMEOUT },
+      SessionEnd: { type: 'command', command: `${cmd} hook end --format grok`, timeout: 30 },
+    }, opts),
   },
   antigravity: {
     label: 'Antigravity',
@@ -422,18 +441,25 @@ function writeHook(h, file, cmd) {
   return {};
 }
 
+/** Would harnessmem's hook go into this settings file? What writeHook would find, without writing. */
+export function canInstall(name, file) {
+  const r = readSettings(file);
+  return !r.problem && !HARNESS_HOOKS[name].edit(r.text, command(), { created: !!r.created }).problem;
+}
+
 /**
  * Install (or refresh) hooks for the named harnesses, or for every one found on this
  * machine. Everything else in each config file is left as it is. `dirs` are other accounts'
  * directories ([{ harness, dir, key }]): each gets the same hook, so a session signed in to
  * that account runs harnessmem too.
- * Returns [{ harness, label, file, note } | { harness, label, skipped, file?, unreadable? }].
+ * Returns [{ harness, label, file, note } | { harness, label, covered } (it runs another harness's hook) | { harness, label, skipped, file?, unreadable? }].
  */
 export function installHooks(home, names = [], cmd = command(), dirs = []) {
-  names = names.map((n) => ({ 'grok-build': 'cursor', grok: 'cursor', claude: 'claude-code' }[n] || n));
+  names = names.map((n) => ({ 'grok-build': 'cursor', 'grok-app': 'cursor', 'grok-terminal': 'grok', claude: 'claude-code' }[n] || n));
   for (const n of names) if (!HARNESS_HOOKS[n]) throw new Error(`no hooks for "${n}" (known: ${HOOK_HARNESSES.join(', ')})`);
   const found = (n) => HARNESS_HOOKS[n].detect(home).some((p) => fs.existsSync(p));
-  const targets = (names.length ? names : HOOK_HARNESSES.filter(found)).map((name) => ({ name, dir: null, key: name }));
+  // Claude Code's first: another that runs its hooks needs none of its own then.
+  const targets = (names.length ? names : HOOK_HARNESSES.filter(found)).map((name) => ({ name, dir: null, key: name })).sort((a, b) => (b.name === 'claude-code') - (a.name === 'claude-code'));
   for (const d of dirs) if ((!names.length || names.includes(d.harness)) && HARNESS_HOOKS[d.harness] && fs.existsSync(d.dir)) targets.push({ name: d.harness, dir: d.dir, key: d.key });
   return targets.map(({ name, dir, key }) => {
     const h = HARNESS_HOOKS[name];
@@ -443,6 +469,7 @@ export function installHooks(home, names = [], cmd = command(), dirs = []) {
     const why = h.blocked && h.blocked(home, dir);
     if (why) return { harness: name, key, label, skipped: why };
     const file = h.file(home, dir);
+    if (h.covered && h.covered(home) && !fs.existsSync(file)) return { harness: name, key, label, covered: true };
     const w = writeHook(h, file, cmd);
     if (w.problem) return { harness: name, key, label, file, unreadable: true, skipped: `${file} was left as it is: ${w.problem}` };
     return { harness: name, key, label, file, note: h.note || '' };
@@ -509,9 +536,20 @@ export function startOutput(format, text) {
   return text; // Claude Code and Codex add plain output to the conversation
 }
 
+/**
+ * Does this harness have harnessmem's own hook for this event ('start' or 'end')? For one that runs other harnesses'
+ * hooks too, by its hook format. Only a command that names the format counts: one that does not (as the app's end hook
+ * did before 0.10.0) cannot be told from another harness's, and is better run twice than not at all. Nor does one that
+ * points at a file that has gone: it does nothing.
+ */
+export function hasOwnHook(home, format, event) {
+  const h = HARNESS_HOOKS[format];
+  try { return !!h && ourCommands(JSON.parse(fs.readFileSync(h.file(home), 'utf8'))).some((c) => c.includes(`hook ${event} --format ${format}`) && hookTarget(c).files.every((f) => fs.existsSync(f))); } catch { return false; }
+}
+
 /** The hook formats whose harness is on this machine, and whether harnessmem's hook is installed for each. */
 export function hookStatus(home, dirs = []) {
-  const format = { 'claude-code': 'claude', codex: 'codex', cursor: 'cursor', antigravity: 'antigravity' };
+  const format = { 'claude-code': 'claude', codex: 'codex', cursor: 'cursor', grok: 'grok', antigravity: 'antigravity' };
   const targets = [
     ...Object.entries(HARNESS_HOOKS).map(([name, h]) => ({ name, h, dir: null, key: name })),
     ...dirs.filter((d) => HARNESS_HOOKS[d.harness]).map((d) => ({ name: d.harness, h: HARNESS_HOOKS[d.harness], dir: d.dir, key: d.key })),
@@ -545,7 +583,7 @@ export function hookStatus(home, dirs = []) {
         if (broken) outdated = false;
       } catch { /* no config file yet */ }
       if (!installed && other) { installed = true; where = other; }
-      return { harness: name, key, format: format[name], where, declared: !!other && where === other, label: dir ? `${h.label} (${path.basename(dir)})` : h.label, installed, broken, outdated, version, ...(dir ? { dir } : {}) };
+      return { harness: name, key, format: format[name], where, declared: !!other && where === other, runsClaudes: name === 'grok' && h.alsoIn(home).length > 0 && !fs.existsSync(h.file(home)), label: dir ? `${h.label} (${path.basename(dir)})` : h.label, installed, broken, outdated, version, ...(dir ? { dir } : {}) };
     });
 }
 
@@ -583,6 +621,7 @@ const PAYLOAD = {
   claude: (cwd) => ({ session_id: 'harnessmem-check', cwd, hook_event_name: 'SessionStart', source: 'startup' }),
   codex: (cwd) => ({ session_id: 'harnessmem-check', cwd, hook_event_name: 'SessionStart', source: 'startup' }),
   cursor: (cwd) => ({ conversation_id: 'harnessmem-check', hook_event_name: 'sessionStart', workspace_roots: [cwd] }),
+  grok: (cwd) => ({ hookEventName: 'session_start', sessionId: 'harnessmem-check', cwd, workspaceRoot: cwd, source: 'new' }),
   antigravity: (cwd) => ({ workspacePaths: [cwd] }),
 };
 
@@ -598,6 +637,7 @@ export function checkHooks(home, dirs = [], { cwd = process.cwd() } = {}) {
   const found = hookStatus(home, dirs).filter((h) => h.installed);
   return found.map((h) => {
     const base = { label: h.label, key: h.key, harness: h.harness };
+    if (h.declared && h.runsClaudes) return { ...base, ran: false, ok: null, problem: 'it runs Claude Code\'s hook, which is checked on its own line' };
     if (h.declared) return { ...base, ran: false, ok: null, problem: `declared in ${h.where}, which harnessmem does not edit or run; start a session to see it fire` };
     let command = null;
     try {

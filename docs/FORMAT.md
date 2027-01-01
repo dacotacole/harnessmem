@@ -71,7 +71,7 @@ Always use pnpm, never npm.
 | `title` | A one-line description, for a note that has one (Claude Code's memory files do). A long note is listed by it. |
 | `kind` | `correction` for something the user had to correct (loaded first); `agent-correction` when an agent labelled its own note that way (recorded, not loaded first); `session` for a note about one past Codex session (never written into a block unless pinned). |
 | `personal` | `true` when it came from a private source; kept out of git-tracked files unless shared. |
-| `agents_own` | `true` when an agent wrote it for itself, in files of its own (Codex's memories). Never written into git-tracked files or published to a project's notes branch, and loaded after what the user wrote. |
+| `agents_own` | `true` when an agent wrote it for itself, in files of its own (Codex's and the Grok Build terminal's memories). Never written into git-tracked files or published to a project's notes branch, and loaded after what the user wrote. |
 | `no_cloud` | `true` when the user keeps this note off the project's notes branch for cloud sessions. |
 | `pinned` | `true` when the user wants it loaded into every conversation regardless of the budget. |
 | `on_demand` | `true` when the user chose to stop loading it. It stays in `INDEX.md` and in search, is never written into a block, and is not withdrawn when its source line is deleted. |

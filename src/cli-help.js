@@ -41,7 +41,7 @@ Accounts (a work account and a personal one on the same machine)
 
 Set up once
   harnessmem hooks install [<harness>...]   Sync automatically when a session starts and ends
-                               (Claude Code, Codex, Grok Build, Antigravity; whichever are installed)
+                               (Claude Code, Codex, Grok Build and its terminal, Antigravity; whichever are installed)
   harnessmem hooks uninstall
   harnessmem hooks decline     Stop suggesting session hooks, because you said no (hooks install still sets them up)
   harnessmem hooks status      Which hooks are installed, and what the most recent runs did

@@ -24,13 +24,13 @@ export const isPrivateNote = (e) => e.personal || !e.source_file || e.source_fil
 export const SESSION = 'session';
 
 /**
- * Did an agent write this for itself, in files of its own (see codex.js)? It is marked so when it is read, and the
+ * Did an agent write this for itself, in files of its own (see codex.js and grok.js)? It is marked so when it is read, and the
  * mark stays whatever is done to the memory. harnessmem never writes such files; and what they say, which a person
  * never chose, stays out of anything a repository shares: its files, and its notes branch.
  */
 export const isAgentsOwn = (e) => !!e.agents_own;
 // The same, told by the file it was read from: a version before 0.10.0 on another machine does not know the mark, and drops it.
-const AGENTS_FILE = /(^|\/)(\.codex[^/]*\/memories(_v2)?\/|memories(_v2)?\/(memory_summary\.md$|rollout_summaries\/))/;
+const AGENTS_FILE = /(^|\/)(\.grok\/(memory-v2\/|memory\/[^/]+\/)|\.codex[^/]*\/memories(_v2)?\/|memories(_v2)?\/(memory_summary\.md$|rollout_summaries\/))/;
 
 export const clip = (s, n = 180) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** Descriptions come from YAML frontmatter and may still be wrapped in quotes. */
