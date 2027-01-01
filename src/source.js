@@ -9,8 +9,12 @@ import { writeFileAtomic } from './disk.js';
 import { readLocal, writesProject } from './config.js';
 import { spawnGit } from './run.js';
 import { isAgentsOwn } from './store.js';
-import { HARNESSES } from './adapters.js';
-import { agentsMemory } from './codex.js';
+import { HARNESSES, antigravityRule, antigravityScope, scopedRule } from './adapters.js';
+import { grokNotes } from './grok.js';
+import { agentsMemory } from './agents.js';
+
+/** The MEMORY.md the Grok Build terminal keeps for every project, which `/remember` writes to. */
+const grokGlobal = (file) => /[\\/]\.grok[\\/]memory[\\/]MEMORY\.md$/.test(file);
 
 function resolvePath(ctx, shown) {
   if (!shown || shown === 'mcp' || !/[\\/.]/.test(shown)) return null;
@@ -68,7 +72,9 @@ export function findSource(ctx, entry) {
   // A file with frontmatter whose whole body is this memory (a rule file, or a memory
   // file a harness wrote itself) goes as a file; removing only the body would leave a husk.
   const whole = stripFrontmatter(raw).trim();
-  if (whole !== raw.trim() && idOf(whole) === entry.id) {
+  // As it was read: a rule of Antigravity's with its condition, a line dictated to Grok as a heading.
+  const scope = entry.source === 'gemini' && antigravityRule(file) ? antigravityScope(raw) || '' : '';
+  if (whole !== raw.trim() && !grokGlobal(file) && idOf(scopedRule(scope, scope ? whole.replace(/^(?:[-*+]|\d+[.)])\s+/, '') : whole)) === entry.id) {
     let index = null;
     const indexFile = path.join(path.dirname(file), 'MEMORY.md');
     try {
@@ -78,7 +84,8 @@ export function findSource(ctx, entry) {
     } catch { /* no index beside it */ }
     return { file, shown: shownSource(ctx, entry.source_file), kind: 'file', text: whole, index, readOnly: readOnlyFile(ctx, file) };
   }
-  const item = parseItems(raw).find((it) => idOf(it.text) === entry.id);
+  const items = entry.source === 'grok' && grokGlobal(file) ? grokNotes(raw) : parseItems(raw);
+  const item = items.find((it) => idOf(scopedRule(scope, it.text)) === entry.id);
   if (item) {
     return { file, shown: shownSource(ctx, entry.source_file), kind: 'lines', start: item.start, end: item.end, text: raw.split(/\r?\n/).slice(item.start, item.end + 1).join('\n'), readOnly: readOnlyFile(ctx, file) };
   }
@@ -122,6 +129,9 @@ export function removeSource(ctx, entry) {
   lines.splice(hit.start, hit.end - hit.start + 1);
   // Do not leave a double blank line where the memory was.
   if (hit.start > 0 && hit.start < lines.length && lines[hit.start - 1].trim() === '' && lines[hit.start].trim() === '') lines.splice(hit.start, 1);
+  const { atime, mtime } = fs.statSync(hit.file);
   writeFileAtomic(hit.file, lines.join('\n'));
+  // Which of Grok's two layouts is in use can hang on which it wrote to last (see grok.js), and this was not Grok.
+  if (grokGlobal(hit.file)) try { fs.utimesSync(hit.file, atime, mtime); } catch { /* as it is */ }
   return true;
 }

@@ -188,3 +188,17 @@ export function appendLine(file, line, keep) {
     if (lines.length > keep * 2) writeFileAtomic(file, lines.slice(-keep).join('\n') + '\n');
   } finally { if (release) release(); }
 }
+
+const STEADY_MS = 250;
+
+/**
+ * Which of these files are being written to right now? Agents do not write their memories all at once. Waits only for
+ * one written in the last second.
+ */
+export function unsteady(files) {
+  const look = (file) => { try { const s = fs.statSync(file); return { at: s.mtimeMs, is: `${s.mtimeMs} ${s.size}` }; } catch { return { at: 0, is: '' }; } };
+  const recent = files.map((file) => [file, look(file)]).filter(([, seen]) => Math.abs(Date.now() - seen.at) < 1000);
+  if (!recent.length) return new Set();
+  sleep(STEADY_MS);
+  return new Set(recent.filter(([file, seen]) => look(file).is !== seen.is).map(([file]) => file));
+}

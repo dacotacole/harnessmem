@@ -72,3 +72,6 @@ export function tomlValues(text) {
 export function settingsText(file) {
   try { return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch (err) { return ['ENOENT', 'ENOTDIR'].includes(err.code) ? '' : null; }
 }
+
+/** One value of a settings file, or '' when it is not there or the file cannot be read. */
+export const tomlValue = (file, name) => (tomlValues(settingsText(file) || '').find(([k]) => k === name) || [])[1] || '';

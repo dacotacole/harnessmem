@@ -19,7 +19,7 @@ import { parseItems, fencedLines } from './parse.js';
 import { lint } from './lint.js';
 import { SESSION } from './store.js';
 import { tomlValues, settingsText } from './toml.js';
-import { sleep, testPause } from './disk.js';
+import { unsteady } from './disk.js';
 
 const FOLDER = { v1: 'memories', v2: 'memories_v2' };
 const SUMMARY = 'memory_summary.md';
@@ -34,25 +34,6 @@ const PARTLY = 'part of it is not in a layout of Codex\'s that harnessmem knows,
 
 const exists = (p) => fs.existsSync(p);
 const linesOf = (text) => text.replace(/^\uFEFF/, '').split(/\r?\n/);
-const real = (p) => { try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); } };
-
-/**
- * Is this path inside a folder Codex keeps its memories in? Codex works there itself, in sessions of its own that
- * tidy them up, so it is nobody's project; and nothing there is harnessmem's to change, whichever link leads to it.
- */
-export function agentsMemory(p) {
-  const inside = (full) => {
-    const parts = full.split(path.sep);
-    return parts.some((name, i) => {
-      if (i === 0 || !Object.values(FOLDER).includes(name)) return false;
-      const home = parts.slice(0, i).join(path.sep);
-      return /^\.codex([._-]|$)/.test(parts[i - 1]) || (!!process.env.CODEX_HOME && real(home) === real(path.resolve(process.env.CODEX_HOME))) ||
-        (exists(path.join(home, 'sessions')) && exists(path.join(home, 'auth.json')));
-    });
-  };
-  const full = path.resolve(p);
-  return inside(full) || inside(real(full));
-}
 
 /**
  * What Codex's settings say about its memories: { on, version }, or null when they cannot be read just now. They are
@@ -100,7 +81,7 @@ function described(slot, v, state, name, more) {
   const why = state === 'used' || state === 'idle' ? half : state;
   // Said once, not for each of the files.
   const said = typeof why === 'string' && !(v === 'v2' && name === SUMMARY) ? true : why;
-  return { harness: 'codex', profile: slot.key, mode: 'read', personal: true, reader: readCodex, path: at, idle: state === 'idle', ...(said ? { unknown: said } : {}), ...more };
+  return { harness: 'codex', profile: slot.key, mode: 'read', personal: true, own: true, reader: readCodex, path: at, idle: state === 'idle', ...(said ? { unknown: said } : {}), ...more };
 }
 
 /**
@@ -352,18 +333,6 @@ function sessionNotes(f, out, inProject, imported, read) {
     if (lint(`${title}\n${text}`).length) continue;
     out.push({ text, section: '', title, file, kind: SESSION, when });
   }
-}
-
-const STEADY_MS = 250;
-
-/** Which of these files are being written to right now? Codex does not write them all at once. Waits only for one written in the last second. */
-function unsteady(files) {
-  const look = (file) => { try { const s = fs.statSync(file); return { at: s.mtimeMs, is: `${s.mtimeMs} ${s.size}` }; } catch { return { at: 0, is: '' }; } };
-  const recent = files.map((file) => [file, look(file)]).filter(([, seen]) => Math.abs(Date.now() - seen.at) < 1000);
-  if (!recent.length) return new Set();
-  sleep(STEADY_MS);
-  testPause('codex-steady');
-  return new Set(recent.filter(([file, seen]) => look(file).is !== seen.is).map(([file]) => file));
 }
 
 /**

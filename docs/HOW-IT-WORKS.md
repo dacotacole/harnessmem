@@ -36,7 +36,7 @@ A git worktree is a branch's own checkout. The rules its files share with the de
 
 ## What one agent learns, the others are told
 
-Much of what an agent learns about a project never reaches a shared file. Claude Code keeps its own private notes per project, and so does Codex once you turn its memories on ([what is read](HARNESSES.md#codexs-own-memories)); other harnesses cannot see them, and they do not belong in a file your team shares through git.
+Much of what an agent learns about a project never reaches a shared file. Claude Code keeps its own private notes per project, and so do Codex and the Grok Build terminal once you turn their memories on ([what is read](HARNESSES.md#codexs-own-memories)); other harnesses cannot see them, and they do not belong in a file your team shares through git.
 
 With hooks installed, harnessmem hands each harness a short briefing when a session starts: the private notes your other agents keep about this project that it has not been given any other way. Nothing is written into the repository.
 

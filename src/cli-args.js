@@ -93,15 +93,16 @@ export function hooklessWhy(name) {
     const near = nearest(String(name), [...BRIEF_NAMES, ...Object.keys(BRIEF), ...WRITTEN, ...Object.keys(HARNESS_ALIASES)]);
     return `unknown harness "${name}"${near ? ` (did you mean ${near}?)` : ''}. `;
   }
-  return `${HARNESSES[id]} has no session hook${id === 'grok' ? ' (the Grok Build app is grok-build)' : ''}. `;
+  if (id === 'grok') return 'Grok Build terminal gives a session nothing a hook prints, so it is told nothing at its start (the Grok Build app is grok-build). ';
+  return `${HARNESSES[id]} has no session hook. `;
 }
 
 /** The hook names `hooks install` takes, read through the same names as everywhere else. */
 const HOOK_OF = { claude: 'claude-code', codex: 'codex', cursor: 'cursor', antigravity: 'antigravity' };
 export function hookNames(names) {
   return names.map((n) => {
-    const hook = HOOK_OF[briefFormat(n)];
-    if (!hook) throw new Error(`${hooklessWhy(n)}hooks install takes: ${BRIEF_NAMES.join(', ')}`);
+    const hook = harnessId(n) === 'grok' ? 'grok' : HOOK_OF[briefFormat(n)];
+    if (!hook) throw new Error(`${hooklessWhy(n)}hooks install takes: ${[...BRIEF_NAMES, 'grok'].join(', ')}`);
     return hook;
   });
 }
