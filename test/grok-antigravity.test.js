@@ -8,7 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { sandbox } from './helpers.js';
 import { syncAll } from '../src/sync.js';
-import { Store } from '../src/store.js';
+import { Store, KEPT } from '../src/store.js';
 import { blake3 } from '../src/blake3.js';
 import { repoName, grokFolder } from '../src/grok.js';
 import { antigravityScope, slug } from '../src/adapters.js';
@@ -193,9 +193,16 @@ test('Grok\'s memory switched off is not passed on; Grok uninstalled takes none 
     s.write('.grok/config.toml', '[memory]\nenabled = false\n[memory_v2]\nenabled = true\n');
     s.sync();
     assert.equal(s.notes().length, 1, 'the second layout has a switch of its own');
+    const away = (seen) => { fs.rmSync(path.join(s.home, '.grok'), { recursive: true }); if (seen) s.sync(); s.write('.grok/config.toml', ''); s.sync(); };
+    fs.cpSync(path.join(s.home, '.grok'), path.join(s.home, 'saved'), { recursive: true });
+    away(true);
+    assert.equal(s.notes().length, 1, 'nor when it is installed again and starts from nothing');
     fs.rmSync(path.join(s.home, '.grok'), { recursive: true });
+    fs.renameSync(path.join(s.home, 'saved'), path.join(s.home, '.grok'));
     s.sync();
-    assert.equal(s.notes().length, 1);
+    assert.notEqual(s.notes()[0].origin, KEPT, 'Grok has it again');
+    away(false);
+    assert.equal(s.notes().length, 1, 'seen by a sync before that or not');
   }
 });
 
@@ -265,16 +272,12 @@ test('Claude Code\'s hook run by Grok\'s terminal is logged as Grok\'s, and uses
 test('an app that has harnessmem\'s own hook ignores the one it finds in another app\'s settings', () => {
   const s = project({ '.cursor/.keep': '' });
   const cwd = path.join(s.home, 'app');
-  assert.match(s.run(['hooks', 'install']).stdout, /Grok Build terminal runs Claude Code's hook, so it needs none of its own/);
-  assert.ok(!s.has('.grok/hooks/harnessmem.json'));
+  s.run(['hooks', 'install']);
   const cursor = JSON.stringify({ conversation_id: 'x', hook_event_name: 'sessionStart', workspace_roots: [cwd] });
   const r = s.run(['hook', 'start', '--format', 'claude'], { cwd: 'app', input: cursor, vars: { CURSOR_PROJECT_DIR: cwd, CLAUDE_PROJECT_DIR: cwd } });
   assert.equal(r.stdout, '');
   assert.equal(logOf(s).length, 0, 'the app\'s own hook does the work, once');
   // The same when a session ends, in the app and in the terminal, each with a hook of its own.
-  s.write('.grok/config.toml', '[compat.claude]\nhooks = false\n');
-  s.run(['hooks', 'install', 'grok']);
-  s.write('.grok/config.toml', '');
   const ends = [[JSON.stringify({ conversation_id: 'x', hook_event_name: 'sessionEnd', workspace_roots: [cwd] }), { CURSOR_PROJECT_DIR: cwd }, 'cursor'], [grokInput(cwd, 'session_end'), { GROK_HOOK_EVENT: 'session_end' }, 'grok']];
   for (const [input, vars, who] of ends) {
     assert.equal(s.run(['hook', 'end'], { cwd: 'app', input, vars }).status, 0);
@@ -306,22 +309,28 @@ test('a Claude Code session started from the Grok Build app still has its notes 
   assert.equal(s.notes().length, 1);
 });
 
-test('Grok\'s terminal gets a hook of its own where Claude Code\'s does not reach it', () => {
-  const s = sandbox({ '.grok/.keep': '', '.claude/.keep': '' });
-  assert.match(s.run(['hooks', 'install', '--dry-run']).stdout, /Grok Build terminal runs Claude Code's hook, so it would get none of its own/);
-  s.run(['hooks', 'install']);
-  assert.match(s.run(['hooks', 'check']).stdout, /Grok Build terminal: it runs Claude Code's hook, which is checked on its own line|Grok Build terminal.*runs Claude Code's hook/);
-  // In whatever order they are named; and not where Claude Code's settings cannot be added to.
-  const named = sandbox({ '.grok/.keep': '', '.claude/.keep': '' });
-  assert.match(named.run(['hooks', 'install', 'grok', 'claude']).stdout, /Grok Build terminal runs Claude Code's hook/);
-  assert.ok(!named.has('.grok/hooks/harnessmem.json'));
-  for (const settings of ['{ // a comment\n}', '{"hooks": []}', '[]', '']) {
-    const odd = sandbox({ '.grok/.keep': '', '.claude/settings.json': settings });
-    assert.match(odd.run(['hooks', 'install', '--dry-run']).stdout, /Would install Grok Build terminal's session hook/, settings);
-    odd.run(['hooks', 'install']);
-    assert.ok(odd.has('.grok/hooks/harnessmem.json'), settings);
-  }
-  for (const files of [{}, { '.claude/.keep': '', '.grok/config.toml': '[compat.claude]\nhooks = false\n' }, { '.claude/.keep': '', '.grok/config.toml': '[claude_compat]\nimported = true\n' }]) {
+test('Grok\'s terminal goes on syncing when Claude Code, whose hooks it also runs, is uninstalled', () => {
+  const s = project();
+  const cwd = path.join(s.home, 'app');
+  const start = (format) => s.run(['hook', 'start', '--format', format], { cwd: 'app', input: grokInput(cwd, 'session_start'), vars: { GROK_HOOK_EVENT: 'session_start' } });
+  s.run(['hooks', 'install', 'claude']); // as a version before this one left it
+  assert.match(s.run(['hooks', 'check']).stdout, /Grok Build terminal.*runs Claude Code's hook/);
+  start('claude');
+  assert.equal(logOf(s).at(-1).format, 'grok');
+  assert.match(s.run(['hooks', 'install', '--dry-run']).stdout, /Would install Grok Build terminal's session hook \(~\/\.grok\/hooks\/harnessmem\.json\)/);
+  assert.match(s.run(['hooks', 'install']).stdout, /Grok Build terminal will sync when a session starts and ends/);
+  assert.match(s.run(['hooks', 'install', '--dry-run']).stdout, /Would refresh Grok Build terminal's session hook/);
+  fs.rmSync(path.join(s.home, '.harnessmem/local/hooks.log'));
+  for (const format of ['claude', 'grok']) start(format); // both run, and one of them does the work
+  assert.deepEqual(logOf(s).map((l) => l.format), ['grok']);
+  fs.rmSync(path.join(s.home, '.claude'), { recursive: true });
+  start('grok');
+  assert.equal(logOf(s).length, 2);
+  assert.match(s.read('.grok/rules/harnessmem.md'), /Keep answers short/);
+});
+
+test('Grok\'s terminal has a hook of its own', () => {
+  for (const files of [{}, { '.claude/.keep': '' }, { '.claude/.keep': '', '.grok/config.toml': '[compat.claude]\nhooks = false\n' }, { '.claude/.keep': '', '.grok/config.toml': '[claude_compat]\nimported = true\n' }]) {
     const s = sandbox({ '.grok/.keep': '', ...files });
     assert.match(s.run(['hooks', 'install', '--dry-run']).stdout, /Would install Grok Build terminal's session hook/);
     s.run(['hooks', 'install']);
@@ -401,7 +410,11 @@ test('what Antigravity was taught with /learn reaches the others: everywhere, or
   assert.equal(t.notes().length, 2);
   fs.rmSync(path.join(t.home, '.gemini'), { recursive: true });
   t.sync();
-  assert.deepEqual(t.notes(), [], 'and no longer once it is gone');
+  assert.equal(t.notes().length, 2, 'uninstalled, not told to forget');
+  t.write('app/.agents/AGENTS.md', '');
+  t.write('app/.agents/rules/db.md', rule('trigger: always_on', '- Migrations live in db/changes.'));
+  t.sync();
+  assert.deepEqual(t.notes().map((e) => e.text), ['Migrations live in db/changes.'], 'its files in the project are still there, and still say what holds');
 });
 
 test('the condition of a rule never comes off it', () => {

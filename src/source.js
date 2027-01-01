@@ -8,7 +8,7 @@ import { idOf, parseItems, stripFrontmatter } from './parse.js';
 import { writeFileAtomic } from './disk.js';
 import { readLocal, writesProject } from './config.js';
 import { spawnGit } from './run.js';
-import { isAgentsOwn } from './store.js';
+import { isAgentsOwn, KEPT } from './store.js';
 import { HARNESSES, antigravityRule, antigravityScope, scopedRule } from './adapters.js';
 import { grokNotes } from './grok.js';
 import { agentsMemory } from './agents.js';
@@ -96,7 +96,7 @@ export function findSource(ctx, entry) {
 export function agentKeeps(entries) {
   // Reworded since, it is recorded as the user's, and which agent it came from is no longer said.
   const who = (e) => (e.source !== 'extra' && HARNESSES[e.source]) || 'the agent that noted it';
-  const own = entries.filter((e) => isAgentsOwn(e) && e.source_file !== 'rewritten in review');
+  const own = entries.filter((e) => isAgentsOwn(e) && e.source_file !== 'rewritten in review' && e.origin !== KEPT);
   return [...new Set(own.map(who))].map((name) => {
     const theirs = own.filter((e) => who(e) === name);
     return `${name[0].toUpperCase()}${name.slice(1)} still has ${theirs.length === 1 ? 'it' : theirs.map((e) => e.id).join(' and ')} in its own memories, which harnessmem only reads: to remove it there too, ask ${name} to forget it.`;

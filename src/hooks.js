@@ -396,13 +396,13 @@ const HARNESS_HOOKS = {
     label: 'Grok Build terminal',
     file: (home) => path.join(home, '.grok', 'hooks', 'harnessmem.json'),
     detect: (home) => [path.join(home, '.grok')],
-    // It also runs the hooks in Claude Code's settings, unless told not to: with harnessmem's there, it needs none here.
+    // It also runs the hooks in Claude Code's settings, unless told not to. With a hook of its own here that run does
+    // nothing (see hookEntry), and the syncing goes on when Claude Code is uninstalled.
     alsoIn(home) {
       const set = (name) => tomlValue(path.join(home, '.grok', 'config.toml'), name);
       // Not once Grok has copied Claude Code's settings into its own, either.
       return set('compat.claude.hooks') === 'false' || set('claude_compat.imported') === 'true' ? [] : [path.join(home, '.claude', 'settings.json')];
     },
-    covered: (home) => HARNESS_HOOKS.grok.alsoIn(home).some((f) => { try { return mentionsOurs(fs.readFileSync(f, 'utf8')); } catch { return false; } }),
     edit: (text, cmd, opts) => editHooks(text, ['SessionStart', 'SessionEnd'], true, cmd && {
       SessionStart: { type: 'command', command: `${cmd} hook start --format grok`, timeout: START_TIMEOUT },
       SessionEnd: { type: 'command', command: `${cmd} hook end --format grok`, timeout: 30 },
@@ -441,25 +441,18 @@ function writeHook(h, file, cmd) {
   return {};
 }
 
-/** Would harnessmem's hook go into this settings file? What writeHook would find, without writing. */
-export function canInstall(name, file) {
-  const r = readSettings(file);
-  return !r.problem && !HARNESS_HOOKS[name].edit(r.text, command(), { created: !!r.created }).problem;
-}
-
 /**
  * Install (or refresh) hooks for the named harnesses, or for every one found on this
  * machine. Everything else in each config file is left as it is. `dirs` are other accounts'
  * directories ([{ harness, dir, key }]): each gets the same hook, so a session signed in to
  * that account runs harnessmem too.
- * Returns [{ harness, label, file, note } | { harness, label, covered } (it runs another harness's hook) | { harness, label, skipped, file?, unreadable? }].
+ * Returns [{ harness, label, file, note } | { harness, label, skipped, file?, unreadable? }].
  */
 export function installHooks(home, names = [], cmd = command(), dirs = []) {
   names = names.map((n) => ({ 'grok-build': 'cursor', 'grok-app': 'cursor', 'grok-terminal': 'grok', claude: 'claude-code' }[n] || n));
   for (const n of names) if (!HARNESS_HOOKS[n]) throw new Error(`no hooks for "${n}" (known: ${HOOK_HARNESSES.join(', ')})`);
   const found = (n) => HARNESS_HOOKS[n].detect(home).some((p) => fs.existsSync(p));
-  // Claude Code's first: another that runs its hooks needs none of its own then.
-  const targets = (names.length ? names : HOOK_HARNESSES.filter(found)).map((name) => ({ name, dir: null, key: name })).sort((a, b) => (b.name === 'claude-code') - (a.name === 'claude-code'));
+  const targets = (names.length ? names : HOOK_HARNESSES.filter(found)).map((name) => ({ name, dir: null, key: name }));
   for (const d of dirs) if ((!names.length || names.includes(d.harness)) && HARNESS_HOOKS[d.harness] && fs.existsSync(d.dir)) targets.push({ name: d.harness, dir: d.dir, key: d.key });
   return targets.map(({ name, dir, key }) => {
     const h = HARNESS_HOOKS[name];
@@ -469,7 +462,6 @@ export function installHooks(home, names = [], cmd = command(), dirs = []) {
     const why = h.blocked && h.blocked(home, dir);
     if (why) return { harness: name, key, label, skipped: why };
     const file = h.file(home, dir);
-    if (h.covered && h.covered(home) && !fs.existsSync(file)) return { harness: name, key, label, covered: true };
     const w = writeHook(h, file, cmd);
     if (w.problem) return { harness: name, key, label, file, unreadable: true, skipped: `${file} was left as it is: ${w.problem}` };
     return { harness: name, key, label, file, note: h.note || '' };
@@ -583,7 +575,7 @@ export function hookStatus(home, dirs = []) {
         if (broken) outdated = false;
       } catch { /* no config file yet */ }
       if (!installed && other) { installed = true; where = other; }
-      return { harness: name, key, format: format[name], where, declared: !!other && where === other, runsClaudes: name === 'grok' && h.alsoIn(home).length > 0 && !fs.existsSync(h.file(home)), label: dir ? `${h.label} (${path.basename(dir)})` : h.label, installed, broken, outdated, version, ...(dir ? { dir } : {}) };
+      return { harness: name, key, format: format[name], where, declared: !!other && where === other, runsClaudes: name === 'grok' && h.alsoIn(home).length > 0 && !fs.existsSync(h.file(home)), own: h.file(home, dir), label: dir ? `${h.label} (${path.basename(dir)})` : h.label, installed, broken, outdated, version, ...(dir ? { dir } : {}) };
     });
 }
 

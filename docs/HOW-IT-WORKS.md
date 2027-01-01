@@ -30,9 +30,21 @@ An out-of-date checkout does not feed old rules back in. If a guidance file here
 
 What Claude Code notes about *you* while working in one project (your role, how you like to work) is about you, not that project, so it is shared as a preference in every project and with every agent. Notes about the project stay with the project. The preferences in Codex's own memories are shared the same way. `"promote_user_notes": false` in the config keeps both where they were written. Cloud sessions see them only with `harnessmem project cloud on --with-preferences`, and never what Codex wrote for itself. A project store from an older version is carried over note by note, with every decision you made about it.
 
-A memory follows its source. Edit a rule in the file it came from and the old wording is withdrawn from every harness while the new wording takes its place; delete it there, or delete the whole file, and it is withdrawn. Only the machine and checkout that first imported a memory can withdraw it this way, so an older clone or a second computer never removes something it simply has not seen. A memory you pinned stays.
+A memory follows its source. Edit a rule in the file it came from and the old wording is withdrawn from every harness while the new wording takes its place; delete it there, or delete the whole file, and it is withdrawn. Deleting an agent's whole folder is another matter: see [leaving an agent](#leaving-an-agent). Only the machine and checkout that first imported a memory can withdraw it this way, so an older clone or a second computer never removes something it simply has not seen. A memory you pinned stays.
 
 A git worktree is a branch's own checkout. The rules its files share with the default branch are synced as usual; what its branch changed, and files the default branch does not have, stay known to the agents in that worktree only, so a branch's experiment never reaches the main checkout. Only the main checkout withdraws a project's rules.
+
+## Leaving an agent
+
+Uninstalling an agent usually means deleting its folder (`rm -rf ~/.claude`, as [Claude Code's documentation](https://code.claude.com/docs/en/setup) has it). That says nothing about what it taught you, so nothing is withdrawn: its rules, and its notes about you and your projects, stay with your other agents. There is no command to run first. The next sync says how many memories it kept.
+
+- It holds for every agent, and however the folder goes: deleted, emptied, renamed, or deleted and made again (Claude Code's desktop app and editor extensions do that). A sync that runs while the folder is being deleted withdraws nothing either.
+- **Projects you have not opened yet.** Claude Code keeps its notes by project, and harnessmem takes them over when it is used in that project. So that the rest are not lost with the folder, a sync keeps a copy of them in `~/.harnessmem/local`, which never leaves this machine, with credentials taken out. While Claude Code is there the copy only follows its folder, and nothing in it is passed on. Once the folder is gone, the notes about a project are handed over the first time you use harnessmem there, and those about you with your preferences.
+- **One project's folder.** Delete what Claude Code keeps on a project (`claude purge` does, and so does clearing out `~/.claude/projects` to free disk space) and the memories your other agents already have from it stay too.
+- **The project's own `.claude` folder** may go as well once Claude Code is off the machine. What its `CLAUDE.md` and `rules/` said is kept and told to the others, unless a commit took the folder out: that is the repository's decision, and they are withdrawn.
+- **A kept memory stays until you forget it** (`harnessmem forget <id>`), since no file says it any more. `harnessmem list` marks the file it came from as "deleted since". If the agent comes back, it is given what it is missing, and a file that says the same thing again takes the memory over, so that deleting the line there withdraws it as usual.
+
+What still withdraws a memory is a smaller deletion in an agent's folder that is there: a line, a file, or Claude Code's `memory` folder of a project.
 
 ## What one agent learns, the others are told
 

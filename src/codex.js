@@ -81,7 +81,7 @@ function described(slot, v, state, name, more) {
   const why = state === 'used' || state === 'idle' ? half : state;
   // Said once, not for each of the files.
   const said = typeof why === 'string' && !(v === 'v2' && name === SUMMARY) ? true : why;
-  return { harness: 'codex', profile: slot.key, mode: 'read', personal: true, own: true, reader: readCodex, path: at, idle: state === 'idle', ...(said ? { unknown: said } : {}), ...more };
+  return { harness: 'codex', profile: slot.key, agentDir: slot.dir, mode: 'read', personal: true, own: true, reader: readCodex, path: at, idle: state === 'idle', ...(said ? { unknown: said } : {}), ...more };
 }
 
 /**

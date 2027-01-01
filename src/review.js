@@ -1,7 +1,7 @@
 // Settling what is held for review: shared by the command line, the session hooks
 // and the MCP server.
 import path from 'node:path';
-import { Store, screen, SESSION, isAgentsOwn } from './store.js';
+import { Store, screen, SESSION, isAgentsOwn, KEPT } from './store.js';
 import { storeFor } from './accounts.js';
 import { idOf } from './parse.js';
 import { lint } from './lint.js';
@@ -185,7 +185,7 @@ export const heldWhy = (e) => [...(e.flags || []).filter((f) => f !== 'secret'),
 export function origin(e, ctx) {
   const name = HARNESSES[e.source] || e.source;
   const file = shownSource(ctx, e.source_file);
-  return [name, file !== name && file, e.created.slice(0, 10)].filter(Boolean).join(', ');
+  return [name, file !== name && `${file}${e.origin === KEPT ? ' (deleted since)' : ''}`, e.created.slice(0, 10)].filter(Boolean).join(', ');
 }
 export const quote = (e) => `"${e.text.split('\n')[0].slice(0, 200)}${e.text.includes('\n') || e.text.length > 200 ? ' …' : ''}"`;
 const snoozed = (item, now) => item.entries.some((e) => e.snoozed && Date.parse(e.snoozed) > now.getTime());

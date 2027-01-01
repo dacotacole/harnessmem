@@ -202,3 +202,17 @@ export function unsteady(files) {
   sleep(STEADY_MS);
   return new Set(recent.filter(([file, seen]) => look(file).is !== seen.is).map(([file]) => file));
 }
+
+/** The Markdown files in a folder and the folders in it, in order of name. `skip`: names to leave out. */
+export function markdownFiles(dir, skip = [], skipPrefix = '') {
+  const out = [];
+  let names = [];
+  try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const d of names.sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = path.join(dir, d.name);
+    if (skipPrefix && d.name.startsWith(skipPrefix)) continue;
+    if (d.isDirectory()) out.push(...markdownFiles(full, skip, skipPrefix));
+    else if (/\.(md|mdc)$/.test(d.name) && !skip.includes(d.name)) out.push(full);
+  }
+  return out;
+}

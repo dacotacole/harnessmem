@@ -34,6 +34,21 @@ export function stripFrontmatter(text) {
   return m ? text.slice(m[0].length) : text;
 }
 
+/**
+ * A file that is one memory: { text, title, kind }, its title being its own description. null when it says nothing, or is
+ * not of the type asked for (Claude Code gives each of its notes one).
+ */
+export function wholeNote(raw, { noteType = '', exceptType = '' } = {}) {
+  const body = stripFrontmatter(raw);
+  const head = raw.slice(0, raw.length - body.length);
+  const desc = /^description:\s*(.+)$/m.exec(head);
+  const type = (/^\s*type:\s*["']?([a-z-]+)["']?\s*$/m.exec(head) || [])[1] || '';
+  if ((noteType && type !== noteType) || (exceptType && type === exceptType) || normalize(body).length < 4) return null;
+  const title = desc ? desc[1].trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1').replace(/\\"/g, '"') : '';
+  // Claude Code marks what it was corrected on as "feedback"; those are the costliest to forget.
+  return { text: body.trim(), title, kind: type === 'feedback' ? 'correction' : '' };
+}
+
 const START_RE = /^<!-- harnessmem:start.*-->\s*$/;
 const END_RE = /^<!-- harnessmem:end -->\s*$/;
 const FENCE_RE = /^\s*(```+|~~~+)/;
