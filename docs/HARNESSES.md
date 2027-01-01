@@ -36,7 +36,7 @@ A hook process inherits its parent's environment, so a hook run by an account la
 | Claude Code | `~/.claude/settings.json` | `SessionStart`, `SessionEnd` | Plain output is added to the conversation | https://code.claude.com/docs/en/hooks.md |
 | Codex | `~/.codex/hooks.json` | `SessionStart`, `SessionEnd` | Plain output is added as developer context. New hooks must be trusted: Codex asks the next time it starts, or run `/hooks`. An end hook gets 3 seconds at most. | https://learn.chatgpt.com/docs/hooks |
 | Grok Build (formerly Cursor) | `~/.cursor/hooks.json` (`"version": 1`) | `sessionStart`, `sessionEnd` | JSON: `{"additional_context": "..."}` | https://docs.grok.com/build/agents-window/hooks |
-| Grok Build terminal | `~/.grok/hooks/harnessmem.json` | `SessionStart`, `SessionEnd` | It does not: what a start hook prints is thrown away. The hook only syncs. It also runs the hooks in `~/.claude/settings.json`, so with harnessmem's there it is given none of its own | https://github.com/xai-org/grok-build (user guide, chapter 10) |
+| Grok Build terminal | `~/.grok/hooks/harnessmem.json` | `SessionStart`, `SessionEnd` | It does not: what a start hook prints is thrown away. The hook only syncs. It also runs the hooks in `~/.claude/settings.json`, where harnessmem's then does nothing, so that a session syncs once, and still does when Claude Code is uninstalled | https://github.com/xai-org/grok-build (user guide, chapter 10) |
 | Antigravity | `~/.gemini/config/hooks.json` | `SessionStart` (there is no session-end event) | JSON: `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}` | https://antigravity.google/docs/hooks |
 
 Which of these has been seen firing in a real session, and how to check on your own machine, is in [HOOKS.md](HOOKS.md). As of this writing Claude Code's, Codex's and the Grok Build terminal's have; the others are written from the documentation above and pass `harnessmem hooks check`.
@@ -63,7 +63,7 @@ Codex can remember by itself. It is off by default (`[features] memories = true`
 - **Your own rules come first.** When there is no room for everything, what you wrote is loaded before what Codex concluded. A line you also write in a file of yours is yours from then on.
 - **A separate account's stay with it.** Of a project, only the notes of the Codex accounts you share everything with are read, and a [separate account](ACCOUNTS.md) is not told them. While you have one, a project's own files neither hold them nor say what one under review is about, since every account that works there reads those.
 - **Codex's own upkeep is left alone.** Codex tidies these folders up in sessions of its own; the session hook does nothing in those.
-- **A layout harnessmem does not recognise is skipped**, and a sync says so. Where only a part of a file is, the rest is read. What it learned earlier stays. So does what it learned from a Codex you have since uninstalled. Codex's own "reset memories" does withdraw it.
+- **A layout harnessmem does not recognise is skipped**, and a sync says so. Where only a part of a file is, the rest is read. What it learned earlier stays. So does what it learned from a Codex you have [since uninstalled](HOW-IT-WORKS.md#leaving-an-agent). Codex's own "reset memories" does withdraw it.
 
 ## The Grok Build terminal's own memories
 
@@ -86,7 +86,7 @@ Grok can remember by itself: `[memory] enabled = true` in `~/.grok/config.toml`,
 Antigravity's `/learn` command saves a correction as a rule, after you approve it. Those files, and the others [only Antigravity reads](https://antigravity.google/docs/rules), are read. harnessmem writes nothing into them; they are yours, so `harnessmem forget --clean` can take out a line you dropped, or a rule file that holds nothing else:
 
 - for every project: `~/.gemini/AGENTS.md`, `~/.gemini/config/AGENTS.md`, `~/.gemini/config/GEMINI.md` and `~/.gemini/config/rules/`
-- in a project, where Antigravity is on this machine: `.agents/AGENTS.md`, `.agents/GEMINI.md`, `.agents/rules/` and the older `.agent/rules/`
+- in a project, where Antigravity is on this machine (or was, when something was learned from that file): `.agents/AGENTS.md`, `.agents/GEMINI.md`, `.agents/rules/` and the older `.agent/rules/`
 
 A rule that applies to some files, or in some situation, is passed on with that in front of it, as one sentence (`For files matching *.sql: Upper-case the keywords.`). One you call up by hand (`trigger: manual`), one without a valid trigger, and one whose condition takes more than 400 characters are not passed on. Skills that `/learn` saves are not synced.
 

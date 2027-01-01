@@ -28,6 +28,8 @@ What `local/` holds, all of it about this machine only:
 | `accounts.json` | The account folders found here and what was decided about each. |
 | `projects.json` | Which checkout on this machine belongs to which project folder in the store. |
 | `sources.json` | Where a source file really is, when the store records it under a hash. |
+| `homes.json` | Which folder each agent's was at the last sync, to tell one that was deleted and made again from one in which a file was deleted. |
+| `claude-notes.json` | A copy of the notes Claude Code keeps on your projects, with credentials taken out, for [when its folder is deleted](HOW-IT-WORKS.md#leaving-an-agent). Only your user can read it. |
 | `paths.json` | What git said about the paths memories mention, per commit, so it is not asked again. |
 | `usage.json`, `lookups.json` | How often, and when, agents looked each memory up. |
 | `asked.json` | When each question was last put to you at a session start. |
@@ -66,7 +68,7 @@ Always use pnpm, never npm.
 | `confirmed` | ISO 8601 time a person last decided about it: in review, in a checkup, or by pinning, unpinning, `on-demand` or `load`. The checkup does not ask about it again for a period, and "still true?" waits as long again as the memory had lasted by then (30 days to a year). |
 | `source` | The harness it was first seen in, `you` for `harnessmem add`, or the MCP client's name. |
 | `source_file` | The file it was first seen in. For a note Claude Code keeps in a project's memory folder that joins your general preferences, the folder's name (which holds the project's full path) is replaced by a short hash, and the real path is kept in `local/sources.json`, and commands on this machine show that real path. |
-| `origin` | A short hash of the machine, and for a project the checkout, that imported it (a git worktree counts as the checkout it was made from). Only that origin may retire it. |
+| `origin` | A short hash of the machine, and for a project the checkout, that imported it (a git worktree counts as the checkout it was made from). Only that origin may retire it. `kept` when the agent's folder it came from was deleted: nothing retires it until a file says it again. |
 | `section` | The heading it sat under, if any. A block writes it in bold in front of the memory. |
 | `title` | A one-line description, for a note that has one (Claude Code's memory files do). A long note is listed by it. |
 | `kind` | `correction` for something the user had to correct (loaded first); `agent-correction` when an agent labelled its own note that way (recorded, not loaded first); `session` for a note about one past Codex session (never written into a block unless pinned). |

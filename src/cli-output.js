@@ -27,7 +27,7 @@ function reportFor(ctx, all) {
     if (r.scope !== 'project') return r;
     r.store.hidden = isAgentsOwn;
     const flagged = r.flagged.filter((e) => mine(e) && !(e.flag_with && isAgentsOwn(r.store.entries.get(e.flag_with) || {})));
-    return { ...r, ...r.apart, imported: r.imported.filter(mine), quarantined: r.quarantined.filter(mine), retired: (r.retired || []).filter(mine), flagged };
+    return { ...r, ...r.apart, imported: r.imported.filter(mine), quarantined: r.quarantined.filter(mine), retired: (r.retired || []).filter(mine), kept: (r.kept || []).filter((k) => mine(k.entry)), flagged };
   });
 }
 
@@ -51,6 +51,11 @@ export function printSync(ctx, all, { dryRun, quiet = false }) {
       }
     }
     if (r.retired && r.retired.length && !quiet) lines.push(`  ${dim('-')} ${r.retired.length} withdrawn ${dim('(edited or removed in the file ' + (r.retired.length === 1 ? 'it' : 'they') + ' came from)')}`);
+    if (r.kept && r.kept.length && !quiet) {
+      const gone = new Map();
+      for (const { entry, dir } of r.kept) gone.set(entry.source, { n: (gone.get(entry.source) || { n: 0 }).n + 1, dir });
+      for (const [h, { n, dir }] of gone) lines.push(`  ${green('✓')} ${n} kept from ${HARNESSES[h] || h} ${dim(`(${goneFolder(ctx, dir)} was deleted; your other agents still have ${n === 1 ? 'it' : 'them'})`)}`);
+    }
     if (r.moved && r.moved.length) lines.push(`  ${dim('→')} ${plural(r.moved.length, 'note')} Claude Code kept about you moved from this project to your general preferences`);
     for (const e of r.quarantined) {
       lines.push(`  ${yellow('!')} held for review ${dim(e.id)} (${heldWhy(e)})${person ? `: ${oneLine(e.text, 60)}` : ''}`);
@@ -128,6 +133,9 @@ export function printSync(ctx, all, { dryRun, quiet = false }) {
   const waiting = reports.reduce((n, r) => n + (r.due || 0), 0);
   if (waiting && !quiet) console.log(`\n${plural(waiting, 'memory needs', 'memories need')} your review: run ${bold('harnessmem review')}.`);
 }
+
+/** An agent's folder that was deleted, as a person knows it: Claude Code's for a project has a long name that says little. */
+const goneFolder = (ctx, dir) => (path.basename(path.dirname(dir)) === 'projects' ? 'its folder for this project' : display(ctx, dir));
 
 /** Is a harness's name just the name of this file of its (AGENTS.md)? Then saying both says the same thing twice. */
 const namesFile = (f) => HARNESSES[f.harness] === path.basename(f.path);

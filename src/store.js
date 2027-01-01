@@ -17,8 +17,14 @@ const BOOLS = ['personal', 'agents_own', 'pinned', 'on_demand', 'approved', 'no_
  * things no shared file carries. What sits in a repository's committed guidance files
  * is left to those files, because their owner decided who reads what.
  */
-export const isPrivateNote = (e) => e.personal || !e.source_file || e.source_file.startsWith('~/') ||
+export const isPrivateNote = (e) => e.personal || e.origin === KEPT || !e.source_file || e.source_file.startsWith('~/') ||
   ['harnessmem add', 'mcp', 'rewritten in review'].includes(e.source_file);
+
+/**
+ * The `origin` of a memory whose agent's folder was deleted, as when the agent is uninstalled (see leaving.js). No file says
+ * it any more, so none can withdraw it: it stays until the person forgets it. A file that says it again takes it over.
+ */
+export const KEPT = 'kept';
 
 /** The kind of a note about one past session of Codex's (see codex.js): history to look back at, never a rule. */
 export const SESSION = 'session';

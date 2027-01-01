@@ -30,7 +30,7 @@ No server, no account, nothing running between syncs. Only harnesses found on yo
 
 You are letting a tool read what your agents know about you, so here is all of it:
 
-- **Reads** the instruction and memory files listed in [docs/HARNESSES.md](docs/HARNESSES.md), and a few settings beside them (which account is signed in, which model and memory layout is in use, which hooks are installed, which chats Codex imported from Claude Code). It does not open your chat transcripts or read your login tokens.
+- **Reads** the instruction and memory files listed in [docs/HARNESSES.md](docs/HARNESSES.md), and a few settings beside them (which account is signed in, which model and memory layout is in use, which hooks are installed, which chats Codex imported from Claude Code). Claude Code's own notes are read for every project, not only the one you are in, so that none are lost [if you leave it](docs/HOW-IT-WORKS.md#leaving-an-agent). It does not open your chat transcripts or read your login tokens.
 - **Writes** its own marked block in your agents' files, the session hooks if you install them, and its store in `~/.harnessmem`. Claude Code's and Codex's own memories are theirs: it changes one of Claude Code's only when you agree to delete it, and never Codex's or the ones Grok sorts for itself. A line you wrote yourself in an agent's file is taken out only when you forget it and say so (`--clean`).
 - **Sends** nothing, unless you ask it to. There is no telemetry, no account and no server of harnessmem's. Its only way onto the network is `git`, and only to a remote you set (`harnessmem remote`) or a project's own repository you switched on (`harnessmem project cloud on`). `npx` and `npm` download the package itself.
 - **Runs** `git`, and itself when a hook fires. It has no dependencies, so the code in [`src/`](src) is all there is to read.
@@ -55,6 +55,7 @@ Every file it reads and writes for each harness is in [docs/HARNESSES.md](docs/H
 
 - **A briefing at session start.** With hooks installed, each agent is told, when a session starts, what your other agents noted privately about this project, such as Claude Code's own auto-memory. Nothing is written into the repository.
 - **Conflicts held back from every agent.** When "Use pnpm" meets "Use npm", both are taken out of every harness's block until you decide, and agents are told the topic is open so they ask instead of guessing.
+- **Nothing lost when you switch.** Uninstall an agent, or delete its folder, and what it learned stays with the others. That includes what Claude Code noted about projects you have not opened since you installed harnessmem. [How](docs/HOW-IT-WORKS.md#leaving-an-agent).
 - **A line budget.** Each harness gets at most 40 lines (a long line counts as several), filled first with pins, corrections and what only you know: your tools, paths and commands. The rest is not loaded, and stays one search away.
 - **Questions where you already are.** With hooks installed, the agent puts conflicts and the 90-day memory checkup to you in its own question pop-up, and runs the command that records your answer. That needs a hook that runs; Claude Code's and Codex's have been seen running in real sessions so far. Without one, `harnessmem review` and `harnessmem tidy` ask you in the terminal: type a number or letter and press Enter.
 

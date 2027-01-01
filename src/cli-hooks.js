@@ -4,7 +4,7 @@ import path from 'node:path';
 import { display } from './sync.js';
 import { settingsFile } from './t3.js';
 import { readLocal } from './config.js';
-import { installHooks, uninstallHooks, uninstallPlan, checkHooks, hookCommand, canInstall, hookStatus, readHookLog, pruneCopies, hookFiles, HOOK_HARNESSES } from './hooks.js';
+import { installHooks, uninstallHooks, uninstallPlan, checkHooks, hookCommand, hookStatus, readHookLog, pruneCopies, hookFiles, HOOK_HARNESSES } from './hooks.js';
 import { declineHooks } from './firstrun.js';
 import { hookNames } from './cli-args.js';
 import { dim, green, yellow, oneLine, hookDirs } from './cli-common.js';
@@ -27,8 +27,7 @@ export function hooks(ctx, rest, opts) {
       const found = hookStatus(ctx.home, hookDirs(ctx)).filter((h) => !names.length || names.includes(h.harness));
       const named = names.filter((n) => !found.some((h) => h.harness === n && !h.dir));
       if (!found.length && !named.length) console.log(`None of ${HOOK_HARNESSES.join(', ')} were found on this machine, so nothing would be installed.`);
-      const claude = hookStatus(ctx.home).some((h) => h.harness === 'claude-code' && (h.installed || (found.some((x) => x.harness === 'claude-code') && canInstall(h.harness, h.where))));
-      for (const h of found) console.log(h.runsClaudes && claude ? `${h.label} runs Claude Code's hook, so it would get none of its own` : `Would ${h.installed ? 'refresh' : 'install'} ${h.label}'s session hook ${dim(`(${display(ctx, h.where)})`)}`);
+      for (const h of found) console.log(`Would ${h.installed && !h.runsClaudes ? 'refresh' : 'install'} ${h.label}'s session hook ${dim(`(${display(ctx, h.runsClaudes ? h.own : h.where)})`)}`);
       for (const n of named) console.log(`Would not install the ${n} session hook: it is not on this machine`);
       console.log(dim('Dry run: nothing was saved or written.'));
       return 0;
@@ -37,8 +36,7 @@ export function hooks(ctx, rest, opts) {
     const results = installHooks(ctx.home, names, cmd, hookDirs(ctx));
     if (!results.length) console.log(`None of ${HOOK_HARNESSES.join(', ')} were found on this machine.`);
     for (const r of results) {
-      if (r.covered) console.log(`${green('✓')} ${r.label} runs Claude Code's hook, so it needs none of its own`);
-      else if (r.skipped) console.log(`${yellow('!')} ${r.label}: not installed, because ${r.skipped}.`);
+      if (r.skipped) console.log(`${yellow('!')} ${r.label}: not installed, because ${r.skipped}.`);
       else console.log(`${green('✓')} ${r.label} will sync when a session starts${r.harness === 'antigravity' ? '' : ' and ends'} ${dim(`(${display(ctx, r.file)})`)}${r.note ? `\n  ${r.note}` : ''}${ctx.accounts.pending.some((a) => a.key === r.key) ? `\n  ${dim('This account is undecided: its first session will ask how it should be treated.')}` : ''}`);
     }
     // Run through npx, the hooks run a copy of this version kept on this machine (see hookCommand).

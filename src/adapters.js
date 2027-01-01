@@ -11,8 +11,11 @@
 // detect: harnessmem creates the file when one of these paths exists (the harness is installed)
 // fallback: when the file is missing the harness reads this one instead, so
 //        creating the file would hide the fallback's content from it; harnessmem leaves it alone
+// agentDir, notesDir, repoDir: the agent's own folder this file is in, the one it keeps there for a project, or the one
+//        in the project itself. Gone, the agent was uninstalled, and what it taught stays (see leaving.js)
 // reader: reads a file an agent keeps its own memories in (codex.js, grok.js); idle: the agent does not use that
-//        one here, so what it once taught is withdrawn
+//        one here, so what it once taught is withdrawn. away: the agent is not on this machine, so a file of its kind is
+//        read only if something was learned from it while it was
 // scopeOf: what a file's own header says about when its rules apply (see antigravityScope)
 // partial: only one of the two agents that share this name reads the file, so the other is still told what is in it
 // readsAgentsMd: the harness also loads AGENTS.md, so anything there is already known to it
@@ -156,6 +159,12 @@ function aiMemoryProfiles(home, setting = 'auto') {
   return found.sort();
 }
 
+/** Where one Claude Code account keeps its notes on a project: one folder per checkout, named after its path, and shared across that checkout's worktrees. */
+function claudeNotesOf(dir, project) {
+  const notesDir = path.join(dir, 'projects', slug(mainCheckout(project)));
+  return { agentDir: dir, notesDir, path: path.join(notesDir, 'memory') };
+}
+
 /**
  * One Claude Code account's user-level files: what it noted about the user while working in
  * a project (`foreign`: only that account sees it there), its CLAUDE.md, and its rules.
@@ -165,16 +174,16 @@ export function claudeFiles(slot, project = null) {
   const profile = slot.key;
   const d = slot.dir;
   return {
-    notes: project ? [{ harness: 'claude-code', profile, path: path.join(d, 'projects', slug(mainCheckout(project)), 'memory'), mode: 'read', whole: true, personal: true, skip: ['MEMORY.md'], noteType: 'user', foreign: true }] : [],
+    notes: project ? [{ harness: 'claude-code', profile, ...claudeNotesOf(d, project), mode: 'read', whole: true, personal: true, skip: ['MEMORY.md'], noteType: 'user', foreign: true }] : [],
     guidance: [
-      { harness: 'claude-code', profile, path: path.join(d, 'CLAUDE.md'), mode: 'block', detect: [d] },
-      { harness: 'claude-code', profile, path: path.join(d, 'rules'), mode: 'read' },
+      { harness: 'claude-code', profile, agentDir: d, path: path.join(d, 'CLAUDE.md'), mode: 'block', detect: [d] },
+      { harness: 'claude-code', profile, agentDir: d, path: path.join(d, 'rules'), mode: 'read' },
     ],
   };
 }
 
 /** One Codex account's user-level file. */
-export const codexAccountFile = (slot) => ({ harness: 'codex', profile: slot.key, path: codexFile(slot.dir), mode: 'block', detect: [slot.dir] });
+export const codexAccountFile = (slot) => ({ harness: 'codex', profile: slot.key, agentDir: slot.dir, path: codexFile(slot.dir), mode: 'block', detect: [slot.dir] });
 
 /** One value from the header of a rule file: a word, a quoted text, a text folded over several lines, or a list. */
 function headerValue(lines, name) {
@@ -221,6 +230,7 @@ const geminiCliHere = (home) => fs.existsSync(path.join(home, '.gemini', 'settin
 /** The user-level files of the agents that keep one set (opencode, Gemini, Copilot, Windsurf, Grok Build). */
 export function singleFiles(home) {
   const h = (...p) => path.join(home, ...p);
+  const DIRS = { opencode: h('.config', 'opencode'), gemini: h('.gemini'), copilot: h('.copilot'), grok: h('.grok') };
   return [
     { harness: 'opencode', path: h('.config', 'opencode', 'AGENTS.md'), mode: 'block', detect: [h('.config', 'opencode')], fallback: h('.claude', 'CLAUDE.md') },
     { harness: 'gemini', path: h('.gemini', 'GEMINI.md'), mode: 'block', detect: [h('.gemini')] },
@@ -228,12 +238,12 @@ export function singleFiles(home) {
     ...[['AGENTS.md'], ['config', 'AGENTS.md'], ['config', 'GEMINI.md']].map((f) => ({ harness: 'gemini', path: h('.gemini', ...f), mode: 'read', partial: geminiCliHere(home) })),
     { harness: 'gemini', path: h('.gemini', 'config', 'rules'), mode: 'read', scopeOf: antigravityScope, partial: geminiCliHere(home) },
     { harness: 'copilot', path: h('.copilot', 'copilot-instructions.md'), mode: 'block', detect: [h('.copilot')] },
-    { harness: 'windsurf', path: h('.devin', 'global_rules.md'), mode: 'block', detect: [h('.devin')] },
-    { harness: 'windsurf', path: h('.codeium', 'windsurf', 'memories', 'global_rules.md'), mode: 'block' },
+    { harness: 'windsurf', agentDir: h('.devin'), path: h('.devin', 'global_rules.md'), mode: 'block', detect: [h('.devin')] },
+    { harness: 'windsurf', agentDir: h('.codeium', 'windsurf'), path: h('.codeium', 'windsurf', 'memories', 'global_rules.md'), mode: 'block' },
     { harness: 'grok', path: h('.grok', 'rules'), mode: 'read', skip: ['harnessmem.md'] },
     ...grokPreferences(home),
     { harness: 'grok', path: h('.grok', 'rules', 'harnessmem.md'), mode: 'owned', header: '', detect: [h('.grok')] },
-  ];
+  ].map((f) => (DIRS[f.harness] ? { agentDir: DIRS[f.harness], ...f } : f));
 }
 
 /**
@@ -294,23 +304,25 @@ export function projectFiles(home, project, { promote = true, slots = null, held
   // Codex reads AGENTS.override.md instead of AGENTS.md when both are there; every other harness still reads AGENTS.md.
   const override = p('AGENTS.override.md');
   const overridden = fs.existsSync(override);
+  // Uninstalling Claude Code takes the project's .claude folder too. Without Claude Code here, that is what its going means.
+  const claudeHere = fs.existsSync(h('.claude')) || (slots || []).some((s) => s.harness === 'claude-code');
+  const inClaude = claudeHere ? {} : { repoDir: p('.claude') };
   return [
     // AGENTS.md goes first: several harnesses below also read it.
     { harness: 'agents-md', path: p('AGENTS.md'), mode: 'block', detect: [...(overridden ? [] : [h('.codex')]), h('.config', 'opencode'), h('.grok')] },
     ...(overridden ? [{ harness: 'codex', path: override, mode: 'block' }] : []),
     // Claude Code reads AGENTS.md only while the project has no CLAUDE.md of its own.
     { harness: 'claude-code', path: p('CLAUDE.md'), mode: 'block', detect: [h('.claude')], fallback: p('AGENTS.md'), fallbackUnless: [p('.claude', 'CLAUDE.md'), p('CLAUDE.local.md')] },
-    { harness: 'claude-code', path: p('.claude', 'CLAUDE.md'), mode: 'read' },
-    { harness: 'claude-code', path: p('.claude', 'rules'), mode: 'read' },
+    { harness: 'claude-code', ...inClaude, path: p('.claude', 'CLAUDE.md'), mode: 'read' },
+    { harness: 'claude-code', ...inClaude, path: p('.claude', 'rules'), mode: 'read' },
     { harness: 'claude-code', path: p('CLAUDE.local.md'), mode: 'read', personal: true },
-    // Claude Code keeps one memory folder per checkout, named after its path, and shares it across that checkout's worktrees.
-    // Each of the user's accounts has its own; a project's notes are the project's, whichever account wrote them.
+    // Each of the user's accounts has notes of its own; a project's notes are the project's, whichever account wrote them.
     ...(slots || [{ key: 'claude-code', dir: h('.claude') }]).filter((s) => !s.harness || s.harness === 'claude-code').map((s) => (
-      { harness: 'claude-code', profile: s.key, path: path.join(s.dir, 'projects', slug(mainCheckout(project)), 'memory'), mode: 'read', whole: true, personal: true, skip: ['MEMORY.md'], ...(promote ? { exceptType: 'user' } : {}) })),
+      { harness: 'claude-code', profile: s.key, ...claudeNotesOf(s.dir, project), mode: 'read', whole: true, personal: true, skip: ['MEMORY.md'], ...(promote ? { exceptType: 'user' } : {}) })),
     { harness: 'gemini', path: p('GEMINI.md'), mode: 'block', detect: [h('.gemini')], readsAgentsMd: geminiReadsAgentsMd },
     // Antigravity's own folders in a project, where its /learn command saves what it was taught here. Read where Antigravity is.
-    ...(held.has('gemini') ? [] : ['AGENTS.md', 'GEMINI.md']).map((f) => ({ harness: 'gemini', path: p('.agents', f), mode: 'read', partial: geminiCli, idle: !antigravity })),
-    ...(held.has('gemini') ? [] : ['.agents', '.agent']).map((d) => ({ harness: 'gemini', path: p(d, 'rules'), mode: 'read', scopeOf: antigravityScope, partial: geminiCli, idle: !antigravity })),
+    ...(held.has('gemini') ? [] : ['AGENTS.md', 'GEMINI.md']).map((f) => ({ harness: 'gemini', path: p('.agents', f), mode: 'read', partial: geminiCli, away: !antigravity })),
+    ...(held.has('gemini') ? [] : ['.agents', '.agent']).map((d) => ({ harness: 'gemini', path: p(d, 'rules'), mode: 'read', scopeOf: antigravityScope, partial: geminiCli, away: !antigravity })),
     { harness: 'cursor', path: p('.cursorrules'), mode: 'read' },
     { harness: 'cursor', path: p('.cursor', 'rules'), mode: 'read', whole: true, skip: ['harnessmem.mdc'] },
     { harness: 'cursor', path: p('.cursor', 'rules', 'harnessmem.mdc'), mode: 'owned', header: CURSOR_HEADER, detect: [p('.cursor')], readsAgentsMd: true },

@@ -63,7 +63,7 @@ function scope(home, first, second, { project = false } = {}) {
   const latest = latestTopic(topics);
   const unknown = text === null || latest === null;
   const v2 = latest > 0 && on('memory_v2') !== 'false' && (on('memory_v2') === 'true' || latest >= changed(notes));
-  const base = { harness: 'grok', mode: 'read', reader: readGrok, ...(unknown ? { unknown: true } : {}) };
+  const base = { harness: 'grok', agentDir: grok, mode: 'read', reader: readGrok, ...(unknown ? { unknown: true } : {}) };
   return [
     // For every project, this one holds what the user dictated with /remember; for one project, what Grok noted there.
     { ...base, path: notes, grok: 'notes', ...(project ? { personal: true, own: true } : {}), idle: off || v2 },

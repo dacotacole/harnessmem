@@ -3,18 +3,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnGit } from './run.js';
-import { Store, isPrivateNote, isAgentsOwn, storeIndex, SESSION } from './store.js';
+import { Store, isPrivateNote, isAgentsOwn, storeIndex, SESSION, KEPT } from './store.js';
 import { sessionOf } from './codex.js';
 import { agentsMemory } from './agents.js';
-import { scopedRule, userFiles, projectFiles, claudeFiles, codexAccountFile, singleFiles, projectKey, projectIdentity, mainCheckout, originUrl, worktreesOf } from './adapters.js';
+import { slug, scopedRule, userFiles, projectFiles, claudeFiles, codexAccountFile, singleFiles, projectKey, projectIdentity, mainCheckout, originUrl, worktreesOf } from './adapters.js';
 import { loadAccounts, MAIN } from './accounts.js';
 import { DEFAULTS, loadConfig, readLocal, writeLocal, updateConfig, syncedProjects, machineId, writesProject } from './config.js';
 import { createHash } from 'node:crypto';
 import { applyFlags, selectForBudget, topicOf, lookAgain } from './flags.js';
 import * as git from './git.js';
 import { cloudOn, cloudPull, cloudPush, cloudBranch, cloudSetting, pointer, cachedVisibility, codeBranch } from './cloud.js';
-import { parseItems, stripFrontmatter, stripBlock, idOf, importsOf, renderBlock, applyBlock, normalize } from './parse.js';
-import { writeFileAtomic, acquireLock, lockHolder, failureReason, testPause, sleep } from './disk.js';
+import { parseItems, stripFrontmatter, wholeNote, stripBlock, idOf, importsOf, renderBlock, applyBlock, normalize } from './parse.js';
+import { agentFolders, beingDeleted, claudeNotes, deletedHere } from './leaving.js';
+import { writeFileAtomic, markdownFiles, acquireLock, lockHolder, failureReason, testPause, sleep } from './disk.js';
 
 const exists = (p) => fs.existsSync(p);
 /** Is this path really not there? One that may not be looked at is not gone. */
@@ -238,19 +239,6 @@ export function display(ctx, p) {
   return p;
 }
 
-function listDir(dir, skip = [], skipPrefix = '') {
-  const out = [];
-  let names = [];
-  try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
-  for (const d of names.sort((a, b) => a.name.localeCompare(b.name))) {
-    const full = path.join(dir, d.name);
-    if (skipPrefix && d.name.startsWith(skipPrefix)) continue;
-    if (d.isDirectory()) out.push(...listDir(full, skip, skipPrefix));
-    else if (/\.(md|mdc)$/.test(d.name) && !skip.includes(d.name)) out.push(full);
-  }
-  return out;
-}
-
 const staleCache = new Map();
 /**
  * Files in this checkout that are out of date: the default branch has changed (or deleted)
@@ -357,7 +345,7 @@ function readMemories(f, { project = null, home, worktree = false, known = () =>
   if (refuse(f.path)) return out;
   if (isDir) {
     out.dirs.push(f.path);
-    for (const file of listDir(f.path, f.skip, f.skipPrefix)) {
+    for (const file of markdownFiles(f.path, f.skip, f.skipPrefix)) {
       if (refuse(file)) continue;
       const onDisk = read(file);
       if (onDisk === null) continue;
@@ -373,15 +361,8 @@ function readMemories(f, { project = null, home, worktree = false, known = () =>
       const scoped = f.scopeOf ? f.scopeOf(raw) : '';
       if (scoped === null) continue;
       if (f.whole) {
-        const text = stripFrontmatter(raw).trim();
-        const head = raw.slice(0, raw.length - stripFrontmatter(raw).length);
-        const desc = /^description:\s*(.+)$/m.exec(head);
-        // Claude Code marks what it was corrected on as "feedback"; those are the costliest to forget.
-        const type = (/^\s*type:\s*["']?([a-z-]+)["']?\s*$/m.exec(head) || [])[1] || '';
-        if ((f.noteType && type !== f.noteType) || (f.exceptType && type === f.exceptType)) continue;
-        const kind = type === 'feedback' ? 'correction' : '';
-        const title = desc ? desc[1].trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1').replace(/\\"/g, '"') : '';
-        if (normalize(text).length >= 4) out.push({ text, section: title, title, file, kind });
+        const note = wholeNote(raw, f);
+        if (note) out.push({ ...note, section: note.title, file });
       } else {
         for (const it of parseItems(raw, { known: known(file) })) out.push({ ...it, text: scopedRule(scoped, it.text), file });
       }
@@ -538,6 +519,11 @@ export function syncScope(ctx, scope, opts = {}) {
 
   const inProject = scope.name === 'project' ? projectTest(ctx) : undefined;
   const back = []; // withdrawn earlier, and said again now
+  const current = (e) => ['active', 'flagged'].includes(e.status);
+  // An agent's folder that went, or was deleted and made again, takes nothing it taught with it (see leaving.js).
+  const folders = agentFolders(ctx.root, scope.storeDir, scope.files);
+  const before = new Set(folders.lost.size ? [...store.entries.values()].filter(current).map((e) => e.id) : []);
+  const taughtBy = (f) => [...store.entries.values()].some((e) => current(e) && `${e.source_file}/`.startsWith(`${recorded(f, f.path)}/`));
   const forgottenSessions = new Set(store.byStatus('forgotten').filter((e) => e.kind === SESSION).map((e) => sessionOf(e.source_file)));
 
   // 1. Read.
@@ -545,6 +531,7 @@ export function syncScope(ctx, scope, opts = {}) {
     if (f.mode === 'owned') continue;
     if (f.unknown) { if (f.unknown !== true) report.skipped.push({ file: f, error: f.unknown }); continue; } // nothing can be told from it, so nothing it taught is withdrawn
     if (f.idle) { missing.add(recorded(f, f.path)); continue; }
+    if (f.away && !taughtBy(f)) continue;
     let found;
     // One odd file (unreadable, a folder where a file should be) must not stop everything else.
     try { found = f.reader ? f.reader(f, { inProject: inProject && inProject.test, read: readGuidance }) : readMemories(f, { project: scope.name === 'project' ? ctx.project : null, home: ctx.home, worktree, known: knownIn(f) }); }
@@ -585,9 +572,29 @@ export function syncScope(ctx, scope, opts = {}) {
       else if (entry.personal && !personal && entry.source_file === recorded(f, m.file)) { entry.personal = false; store.save(entry); }
       // An agent had noted it for itself, and now the user's own file says it too: it is the user's rule.
       else if (isAgentsOwn(entry) && !own) store.claim(entry, { source: f.harness, source_file: recorded(f, m.file), origin, personal });
+      // Kept since the folder that said it went, and a file says it again: that one can withdraw it, like any other.
+      if (entry.origin === KEPT && current(entry) && (!own || isAgentsOwn(entry))) {
+        Object.assign(entry, { source: f.harness, source_file: recorded(f, m.file), origin: f.reader ? shared : origin });
+        store.save(entry);
+      }
       // Recorded by an earlier version with the folder's real name: it is renamed.
       if (entry.source_file === display(ctx, m.file) && recorded(f, m.file) !== entry.source_file) { entry.source_file = recorded(f, m.file); store.save(entry); }
     }
+  }
+  // What Claude Code noted in projects harnessmem had not been used in when its folder went: a project's own in that
+  // project, and what it noted about the user with the user's preferences.
+  const promote = ctx.config.promote_user_notes !== false;
+  const left = scope.name === 'project' ? ctx.claudeNotes.left({ project: slug(mainCheckout(ctx.project)) }) : promote ? ctx.claudeNotes.left({ space: scope.space }) : [];
+  const has = new Set(left.length ? [...store.entries.values()].flatMap((e) => [e.id, idOf(e.text)]) : []); // one that held a credential is named after its original text
+  for (const { file, raw, done } of left) {
+    const note = wholeNote(raw, promote ? (scope.name === 'project' ? { exceptType: 'user' } : { noteType: 'user' }) : {});
+    if (!note) continue;
+    if (!has.has(idOf(note.text))) {
+      const { entry } = store.add({ ...note, source: 'claude-code', sourceFile: recorded({}, file), section: note.title, personal: true, origin: KEPT, now: new Date(now.getTime() + seq++) });
+      if (!entry) continue;
+      (entry.status === 'quarantined' ? report.quarantined : report.imported).push(entry);
+    }
+    if (!dryRun) done();
   }
   if (!dryRun && inProject) inProject.save();
   if (!dryRun && Object.keys(local).length) { try { writeLocal(ctx.root, 'sources', { ...readLocal(ctx.root, 'sources'), ...local }); } catch { /* only --clean needs it */ } }
@@ -600,25 +607,67 @@ export function syncScope(ctx, scope, opts = {}) {
   // the note file is gone. Its replacement, if there is one, was imported above as a new memory.
   // One a person pinned or set to on demand stays: they decided about it, and may have deleted
   // the line on purpose so that its harness stops loading it every time.
+  // So does everything from an agent's folder that went: the agent was uninstalled, and nobody told the others to forget.
   report.retired = [];
+  report.kept = [];
+  const carriedOn = new Map(); // file in a folder that was made again -> does it go on from what it said before?
+  const goesOn = (file, ids) => {
+    if (!carriedOn.has(file)) {
+      const was = [...store.entries.values()].filter((e) => e.source_file === file && ours.has(e.origin) && before.has(e.id));
+      carriedOn.set(file, was.filter((e) => ids.has(e.id)).length * 2 >= was.length);
+    }
+    return carriedOn.get(file);
+  };
+  // The agent's folder a memory came from, when that is one that went: { dir, how, at }.
+  const repoDir = scope.files.map((f) => f.repoDir).find((d) => folders.lost.has(d));
+  const wentWith = (e) => {
+    const at = folders.lost.size ? realPath(e.source_file) : '';
+    const dir = [...folders.lost.keys()].find((d) => at.startsWith(d + path.sep));
+    if (dir && dir === repoDir && !(byHand = byHand || { yes: deletedHere(ctx.project, dir) }).yes) return null;
+    return dir ? { dir, how: folders.lost.get(dir), at } : null;
+  };
+  // A file is missing from an agent's folder that is there: is it that the whole folder is being deleted right now?
+  const homes = [...new Set(scope.files.map((f) => f.agentDir).filter(Boolean))];
+  const going = new Map();
+  const leaving = (e) => {
+    const at = realPath(e.source_file);
+    const dir = homes.find((d) => at.startsWith(d + path.sep));
+    if (!dir || !absent(at)) return false;
+    return going.has(dir) ? going.get(dir) : going.set(dir, beingDeleted(dir)).get(dir);
+  };
+  let byHand = null; // was that folder of the repository deleted by the person? Asked once, when it matters
   const emptied = suddenlyEmpty(store, [origin, shared], readFrom);
   for (const e of store.entries.values()) {
-    if (!['active', 'flagged'].includes(e.status) || !e.origin || !ours.has(e.origin) || !e.source_file) continue;
+    if (!current(e) || !e.origin || !ours.has(e.origin) || !e.source_file) continue;
     if (emptied.has(e.source_file)) continue;
     // A worktree reads the repository's files as of its own branch; only the main checkout withdraws what they said.
     if (worktree && !e.source_file.startsWith('~/') && !path.isAbsolute(e.source_file)) continue;
     const ids = inFile.get(e.source_file);
+    const went = wentWith(e);
+    // A file in a folder that was made again, and could not be made sense of this time (an agent is writing it, say) or is
+    // another project's: whatever it turns out to say, what the one before it said is not for it to withdraw.
+    if (went && went.how === 'new' && !ids && !absent(went.at) && !seenAt.has(e.id)) { e.origin = KEPT; store.save(e); continue; }
     const gone = ids ? !ids.has(e.id)
-      : [...missing].some((m) => e.source_file === m || e.source_file.startsWith(m + '/')) ||
+      : (went && absent(went.at)) || [...missing].some((m) => e.source_file === m || e.source_file.startsWith(m + '/')) ||
         (dirsRead.has(path.posix.dirname(e.source_file)) && absent(realPath(e.source_file)));
     if (!gone) continue;
     // Still written somewhere else (the file was renamed, or one of two copies was removed): follow it there.
     const elsewhere = seenAt.get(e.id);
     if (elsewhere) { e.source_file = elsewhere.file; e.source = elsewhere.harness; if (elsewhere.own) Object.assign(e, { agents_own: true, personal: true }); store.save(e); continue; }
+    // A file that is there, and still says half of what it did, came along when its folder was made again: what it
+    // no longer says was taken out.
+    if (went && !(ids && (went.how === 'emptied' || goesOn(e.source_file, ids)))) {
+      e.origin = KEPT;
+      store.save(e);
+      report.kept.push({ entry: e, dir: went.dir });
+      continue;
+    }
     if (e.pinned || e.on_demand) continue;
+    if (!went && leaving(e)) continue; // the next sync sees what is left of it
     store.retire(e);
     report.retired.push(e);
   }
+  if (!dryRun && !emptied.size && ![...going.values()].includes(true)) folders.save();
 
   // Notes a cloud session left on this project's notes branch arrive like any other source.
   const cloud = cloudOn(ctx, scope);
@@ -684,7 +733,7 @@ export function syncScope(ctx, scope, opts = {}) {
     try {
     const present = exists(f.path);
     const wanted = onMachine(f) && (!only || only.includes(f.harness));
-    if (!wanted) continue;
+    if (!wanted || going.get(f.agentDir)) continue; // a file put into a folder that is being deleted would keep it there
     // Creating this file would stop the harness reading its fallback, so leave it be.
     if (!present && f.fallback && there(f.fallback) && !(f.fallbackUnless || []).some(exists)) continue;
     if (unread.has(f.path)) continue; // already named as skipped, with the reason
@@ -854,7 +903,9 @@ function syncUnlocked(ctx, opts) {
   if (!opts.dryRun) ctx.accounts.commit();
   if (!opts.dryRun && !opts.only) clearUndecided(ctx);
   if (project && !opts.dryRun) notes.push(...adoptProject(ctx, project)); // carry notes over before reading them
+  ctx.claudeNotes = claudeNotes(ctx, { copy: !opts.quick && !opts.dryRun });
   const reports = scopes.map((s) => syncScope(ctx, s, opts));
+  if (!opts.dryRun) ctx.claudeNotes.save();
   if (project && !opts.dryRun) adoptProject(ctx, project); // a store created by this run gets its marker
   if (useGit) notes.push(...(opts.offline || opts.quick ? [] : git.push(ctx.root, ctx.config)));
   reports.notes = notes;

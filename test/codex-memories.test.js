@@ -986,6 +986,17 @@ test('memories switched off in Codex are not passed on; Codex uninstalled takes 
   s.sync();
   assert.match(s.read('.claude/CLAUDE.md'), /Likes tables/, 'the point is to take it along to the next agent');
   assert.match(s.brief('claude'), /Session fact/);
+  // Nor when it is installed again and starts from nothing, seen by a sync before that or not.
+  const again = () => { fs.rmSync(path.join(s.home, '.codex'), { recursive: true }); s.write('.codex/config.toml', ON); s.sync(); };
+  s.write('.codex/config.toml', ON);
+  s.sync();
+  s.write(V2_SUMMARY, summary('- Likes maps.'));
+  s.write(`${V2}/b.md`, note({ n: 2, cwd: s.app, body: 'Session fact two.' }));
+  s.sync();
+  again();
+  s.sync();
+  for (const t of ['Likes tables.', 'Likes maps.']) assert.ok(texts(s.user()).includes(t), t);
+  assert.deepEqual(texts(s.project()).sort(), ['Session fact one.', 'Session fact two.']);
 });
 
 test('until the layout in use holds something, the other one is read', () => {
