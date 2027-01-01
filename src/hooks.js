@@ -371,7 +371,7 @@ const HARNESS_HOOKS = {
     },
     // Where a person declared the hooks themselves, status must still see them.
     alsoIn: (home, dir) => [path.join(dir || path.join(home, '.codex'), 'config.toml')],
-    note: 'Codex skips a new hook until you approve it: run /hooks in Codex once and trust the two harnessmem entries.',
+    note: 'Codex skips a new hook until you approve it: it asks the next time it starts (or run /hooks there); trust the two harnessmem entries.',
     // Codex allows an end hook 3s at most; ours hands off to the background at once.
     edit: (text, cmd, opts) => editHooks(text, ['SessionStart', 'SessionEnd'], true, cmd && {
       SessionStart: { type: 'command', command: `${cmd} hook start --format codex`, timeout: START_TIMEOUT },

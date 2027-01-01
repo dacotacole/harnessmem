@@ -12,6 +12,7 @@ import { startOutput, command, logHook } from './hooks.js';
 import { unseen } from './brief.js';
 import { startText } from './start.js';
 import { configProblem } from './cli-common.js';
+import { agentsMemory } from './codex.js';
 
 /**
  * What a harness pipes to a hook on stdin, if anything. Done as soon as a whole JSON payload is in (or stdin
@@ -36,21 +37,36 @@ function readStdin(ms = 1000) {
   });
 }
 
+/**
+ * Which harness is speaking, from what it hands a hook, as a hook format, or '' when it cannot be told. An end hook
+ * prints nothing, so its command never named one; and it stays that way, since Codex asks its user to approve a
+ * hook again whenever its command changes.
+ */
+function speaker(input) {
+  if (process.env.CURSOR_PROJECT_DIR || 'workspace_roots' in input) return 'cursor';
+  if (!('transcript_path' in input)) return '';
+  // Codex names each session's file rollout-<date>-<id>.jsonl, and says null for a session it keeps no file of.
+  if (input.transcript_path === null) return process.env.CLAUDE_PROJECT_DIR ? '' : 'codex';
+  return /^rollout-\d{4}-\d\d-\d\dT/.test(String(input.transcript_path).split(/[\\/]/).pop()) ? 'codex' : '';
+}
+
 /** The project folder a hook is running for (harnesses say so in different places), and what it was handed. */
 async function hookInput() {
   let dir = process.env.CLAUDE_PROJECT_DIR || process.env.CURSOR_PROJECT_DIR;
   let keys = [];
   let source = '';
+  let from = '';
   try {
     const input = JSON.parse(await readStdin() || '{}');
     // Session details come as an object; anything else (a list, a number) is not a harness speaking.
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('not an object');
     keys = Object.keys(input);
     source = typeof input.source === 'string' ? input.source : '';
+    from = speaker(input);
     dir = dir || input.cwd || (input.workspace_roots || [])[0] || (input.workspacePaths || [])[0] ||
       (input.workspaceFolders || [])[0] || input.workspace_root || input.workspaceRoot || input.workspace || input.projectDir || input.project_dir;
   } catch { /* no usable input */ }
-  return { dir: typeof dir === 'string' && fs.existsSync(dir) ? dir : null, keys, real: keys.length > 0, source };
+  return { dir: typeof dir === 'string' && fs.existsSync(dir) ? dir : null, keys, real: keys.length > 0, source, from };
 }
 
 // How long a session start goes without fetching after the store's remote did not answer in time.
@@ -66,7 +82,7 @@ function runHook(ctx, event, format, seen) {
     if (here) record.account = here.key;
     if (event === 'end') {
       // Harnesses give an end hook between one and three seconds, so do the work in the background.
-      spawn(process.execPath, [fs.realpathSync(process.argv[1]), 'hook', 'end-run'], { detached: true, stdio: 'ignore', cwd: ctx.project || process.cwd() }).unref();
+      spawn(process.execPath, [fs.realpathSync(process.argv[1]), 'hook', 'end-run', '--format', format], { detached: true, stdio: 'ignore', cwd: ctx.project || process.cwd() }).unref();
       logHook(ctx.root, record);
       return 0;
     }
@@ -111,11 +127,11 @@ function runHook(ctx, event, format, seen) {
       try { cmd = command(); } catch { /* keep the plain name */ }
       // A check run by `harnessmem hooks check` shows what a session would be told, and marks nothing as asked.
       const checking = !!process.env.HARNESSMEM_CHECK;
-      const { text: brief, card, review, checkup } = startText(ctx, reports, format, { resumed: seen.source === 'resume', preview: checking, cmd });
+      const { text: brief, card, review, checkup, space } = startText(ctx, reports, format, { resumed: seen.source === 'resume', preview: checking, cmd });
       // Settings that could not be used are said once, first, so the session can offer to fix them.
       const text = [configProblem(ctx), brief].filter(Boolean).join('\n\n');
       if (text) console.log(startOutput(format, text));
-      Object.assign(record, { ...(checking ? { check: true } : {}), notes: unseen(reports, format, ctx.project).length, review: !!review, ...(card ? { card: true } : {}), ...(checkup ? { checkup: true } : {}), output_chars: text.length });
+      Object.assign(record, { ...(checking ? { check: true } : {}), notes: unseen(reports, format, ctx.project, space).length, review: !!review, ...(card ? { card: true } : {}), ...(checkup ? { checkup: true } : {}), output_chars: text.length });
     }
     logHook(ctx.root, record);
   } catch (err) {
@@ -124,12 +140,20 @@ function runHook(ctx, event, format, seen) {
   return 0;
 }
 
-/** A session hook: whatever goes wrong, even in reading the settings, is logged and the session starts as usual. */
-export async function hookEntry(event, format) {
+/**
+ * A session hook: whatever goes wrong, even in reading the settings, is logged and the session starts as usual.
+ * `named` is the format its command gives, if any.
+ */
+export async function hookEntry(event, named) {
   let seen = null;
+  let format = named || 'claude';
   try {
     // Hooks do not always run in the project folder; harnesses name it in the environment or on stdin.
     seen = await hookInput();
+    // Codex runs sessions of its own to tidy up its memories, in the folder it keeps them in. Nobody is there to be told
+    // or asked anything.
+    if (agentsMemory(seen.dir || process.cwd())) { process.stdin.destroy(); return 0; }
+    if (!named && event === 'end' && seen.from) format = seen.from;
     let ctx = context(seen.dir ? { cwd: seen.dir } : {});
     // A session started in a parent folder may have moved into a project since: fall back to where the hook is running.
     if (seen.dir && !ctx.project) { const here = context({}); if (here.project) ctx = here; }

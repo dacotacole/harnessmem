@@ -2,8 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { display } from './sync.js';
-import { Store } from './store.js';
-import { MAIN, FAMILIES, sessionSlot } from './accounts.js';
+import { MAIN, FAMILIES, sessionSlot, storeFor } from './accounts.js';
 import { harnessRunning } from './firstrun.js';
 
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -58,7 +57,7 @@ export const inView = (ctx, scope, space = MAIN) => !ctx.view || (ctx.view.space
 export const undecidedHere = 'This account has not been set up in harnessmem yet, so none of your memories are shown to it or changed from it. Decide first: harnessmem accounts';
 
 export function stores(ctx) {
-  return ctx.scopes.filter((s) => inView(ctx, s.name, s.space || MAIN)).map((s) => ({ scope: s.name, space: s.space || MAIN, store: new Store(s.storeDir) }));
+  return ctx.scopes.filter((s) => inView(ctx, s.name, s.space || MAIN)).map((s) => ({ scope: s.name, space: s.space || MAIN, store: storeFor(s, ctx.view ? new Set([ctx.view.space]) : null) }));
 }
 
 /**
@@ -69,7 +68,7 @@ export function stores(ctx) {
 export function findEntries(ctx, prefix) {
   if (!prefix) throw new Error('give the id shown by `harnessmem list` or `harnessmem review`');
   const hits = stores(ctx).flatMap(({ scope, store }) =>
-    [...store.entries.values()].filter((e) => e.id.startsWith(prefix)).map((entry) => ({ scope, store, entry })));
+    store.visible().filter((e) => e.id.startsWith(prefix)).map((entry) => ({ scope, store, entry })));
   const ids = [...new Set(hits.map((h) => h.entry.id))];
   if (!ids.length) throw new Error(`no memory matches id "${prefix}"${elsewhere(ctx, prefix)}`);
   if (ids.length > 1) {

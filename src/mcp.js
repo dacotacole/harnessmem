@@ -8,8 +8,9 @@ import { normalize } from './parse.js';
 import { redactSecrets } from './lint.js';
 import { applyFlags, conflictTopic, topicOf, lookAgain } from './flags.js';
 import { resolve } from './review.js';
-import { findSource, readOnlyAt, shownSource } from './source.js';
+import { findSource, readOnlyAt, shownSource, agentKeeps } from './source.js';
 import { readLocal, writeLocal } from './config.js';
+import { storeFor } from './accounts.js';
 
 import { createRequire } from 'node:module';
 const VERSION = createRequire(import.meta.url)('../package.json').version;
@@ -91,7 +92,8 @@ function stillWritten(ctx, forgotten) {
   const fixed = left.filter((e) => readOnlyAt(ctx, e.source_file));
   const free = left.filter((e) => !fixed.includes(e));
   return (free.length ? ` The dropped wording is still written in ${free.map((e) => shownSource(ctx, e.source_file)).join(' and ')}; tell the user they can remove it with ${free.map((e) => `\`harnessmem forget ${e.id} --clean\``).join(' and ')}.` : '') +
-    (fixed.length ? ` The dropped wording is ${free.length ? 'also ' : ''}still written in ${fixed.map((e) => shownSource(ctx, e.source_file)).join(' and ')}, which this repository commits and harnessmem only reads; tell the user they can remove the line themselves and commit the change, or run \`harnessmem project on\` and then ${fixed.map((e) => `\`harnessmem forget ${e.id} --clean\``).join(' and ')}.` : '');
+    (fixed.length ? ` The dropped wording is ${free.length ? 'also ' : ''}still written in ${fixed.map((e) => shownSource(ctx, e.source_file)).join(' and ')}, which this repository commits and harnessmem only reads; tell the user they can remove the line themselves and commit the change, or run \`harnessmem project on\` and then ${fixed.map((e) => `\`harnessmem forget ${e.id} --clean\``).join(' and ')}.` : '') +
+    (agentKeeps(forgotten) ? ` ${agentKeeps(forgotten)}` : '');
 }
 
 /**
@@ -126,9 +128,9 @@ export async function callTool(ctx, name, args = {}, client = 'mcp', choose = nu
   if (ctx.space === null) throw new Error('this account has not been set up in harnessmem yet. Ask the user to run `harnessmem accounts` and decide how it should be treated; do not try to read their memories another way.');
   const stores = ctx.scopes
     .filter((s) => s.name === 'project' || ctx.space === undefined || (s.space || 'main') === ctx.space)
-    .map((s) => ({ scope: s.name, store: new Store(s.storeDir) }));
+    .map((s) => ({ scope: s.name, store: storeFor(s, ctx.space === undefined ? null : new Set([ctx.space])) }));
   const locate = (id) => {
-    const hits = stores.flatMap((s) => [...s.store.entries.values()].filter((e) => id && e.id.startsWith(String(id))).map((entry) => ({ ...s, entry })));
+    const hits = stores.flatMap((s) => s.store.visible().filter((e) => id && e.id.startsWith(String(id))).map((entry) => ({ ...s, entry })));
     const ids = new Set(hits.map((h) => h.entry.id));
     if (ids.size !== 1) throw new Error(ids.size ? `"${id}" matches ${ids.size} memories; give the full id` : `no memory matches id "${id}"`);
     return hits.find((h) => h.entry.status !== 'forgotten') || hits[0];
@@ -148,6 +150,12 @@ export async function callTool(ctx, name, args = {}, client = 'mcp', choose = nu
     const kind = args.kind === 'correction' ? 'agent-correction' : '';
     const { entry, isNew } = target.store.add({ text, source: client, sourceFile: 'mcp', kind });
     if (!entry) throw new Error('that memory\'s file in the store cannot be read');
+    // What another account's agent noted for itself, said here too: now it is this project's.
+    if (!isNew && target.store.hidden(entry) && entry.status === 'active') {
+      target.store.claim(entry, { personal: false, source: client, source_file: 'mcp', origin: '' });
+      share(scope);
+      return `Saved as ${entry.id} and shared with the user's other agents, ${savedFor(ctx, scope)}.`;
+    }
     if (!isNew) return `Already known as ${entry.id}${entry.status === 'active' ? '' : ` (currently ${entry.status})`}.`;
     if (entry.status === 'quarantined') {
       return `Saved as ${entry.id} but held for the user's review (${entry.flags.filter((f) => f !== 'secret').join(', ')}); it is not shared until they approve it with \`harnessmem review\`.`;
@@ -155,6 +163,9 @@ export async function callTool(ctx, name, args = {}, client = 'mcp', choose = nu
     lookAgain(); // the repository may have changed since this server last asked git about it
     const flagged = applyFlags(target.store, { fresh: [entry], project: scope === 'project' ? ctx.project : null });
     share(scope);
+    // The sync compares it with every memory, those this account is not shown included.
+    const after = new Store(target.store.dir).entries.get(entry.id);
+    if (entry.status === 'active' && after && after.status === 'flagged') return `Saved as ${entry.id}, but held for the user's review, so it is not shared until they decide (\`harnessmem review\`).`;
     if (flagged.includes(entry) && entry.flag === 'conflict') {
       const other = target.store.entries.get(entry.flag_with);
       if (choose) {

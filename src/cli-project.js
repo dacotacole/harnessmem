@@ -1,6 +1,7 @@
 // This project's settings (`harnessmem project`), its notes branch (`cloud`), and the store's git remote (`remote`).
 import fs from 'node:fs';
 import path from 'node:path';
+import { isAgentsOwn } from './store.js';
 import { context, syncAll, display } from './sync.js';
 import { originUrl } from './adapters.js';
 import { updateConfig, writesProject } from './config.js';
@@ -124,6 +125,7 @@ export function cloud(ctx, rest, opts) {
   if (rest[1] !== 'hide' && rest[1] !== 'show') throw new Error('usage: harnessmem cloud hide <id> | show <id>   (to switch a project on: harnessmem project cloud on)');
   const { scope, store, entry } = findEntry(ctx, rest[2], opts.scope);
   if (opts.dryRun) { console.log(`Would ${rest[1] === 'hide' ? 'keep off' : 'allow on'} the notes branch: ${shownText(entry, 70)}\n${dim('Dry run: nothing was saved or written.')}`); return 0; }
+  if (rest[1] === 'show' && isAgentsOwn(entry)) throw new Error(`${entry.id} comes from an agent's own memories, which are never published. To publish it, add it in words of your own: harnessmem add --project "..."`);
   entry.no_cloud = rest[1] === 'hide';
   store.save(entry);
   console.log(`${rest[1] === 'hide' ? 'Kept off' : 'Allowed on'} the notes branch: ${shownText(entry, 70)}`);

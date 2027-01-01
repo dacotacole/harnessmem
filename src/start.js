@@ -5,7 +5,7 @@ import { accountPrompt } from './cards.js';
 import { reviewPrompt, quote } from './review.js';
 import { checkupPrompt } from './tidy.js';
 import { briefing } from './brief.js';
-import { currentSlot, MAIN } from './accounts.js';
+import { currentSlot, storeFor, MAIN } from './accounts.js';
 import { forgottenElsewhere } from './sync.js';
 import { HARNESSES } from './adapters.js';
 import { Store } from './store.js';
@@ -19,7 +19,7 @@ import { readOnlyAt } from './source.js';
 export function projectRules(ctx, spaces = null) {
   const project = ctx.scopes.find((s) => s.name === 'project');
   if (!project) return '';
-  const rules = new Store(project.storeDir).byStatus('active').filter((e) => (e.settled || []).some((k) => k.startsWith('only-here:')));
+  const rules = storeFor(project, spaces).byStatus('active').filter((e) => (e.settled || []).some((k) => k.startsWith('only-here:')));
   if (!rules.length) return '';
   const general = ctx.scopes.filter((s) => s.name !== 'project' && (!spaces || spaces.has(s.space || MAIN))).map((s) => new Store(s.storeDir));
   const instead = (e) => {
@@ -42,17 +42,18 @@ export function projectRules(ctx, spaces = null) {
 export function startText(ctx, reports, format, { resumed = false, preview = false, now = new Date(), cmd = 'harnessmem' } = {}) {
   const here = currentSlot(ctx.accounts, format, ctx.env);
   const quiet = resumed || (here && here.state !== 'accepted');
-  const spaces = new Set([here && here.state === 'accepted' ? here.space : MAIN]);
+  const space = here && here.state === 'accepted' ? here.space : MAIN;
+  const spaces = new Set([space]);
   const oncePerDay = !preview;
   const card = resumed ? '' : accountPrompt(ctx, format, cmd, { now, oncePerDay });
   const review = quiet ? '' : reviewPrompt(ctx, cmd, now, format, { oncePerDay, spaces });
   const checkup = quiet ? '' : checkupPrompt(ctx, reports, cmd, { now, preview, spaces, format });
   const rules = quiet ? '' : projectRules(ctx, spaces);
-  const notes = quiet ? '' : briefing(ctx, reports, format);
+  const notes = quiet ? '' : briefing(ctx, reports, format, space);
   // A forget made on another machine cannot reach a line in this machine's own files; only the user can remove it.
   const forgotten = quiet ? '' : forgottenElsewhere(ctx, reports).map((w) =>
     `harnessmem: the user's memory ${w.entry.id} was forgotten on another machine, but it is still written in ${w.file} here, so ${HARNESSES[w.harness] || w.harness} still reads it. Tell the user; ${readOnlyAt(ctx, w.file)
       ? 'that file is committed to this repository, which harnessmem only reads, so they remove the line themselves (or run `harnessmem project on` first).'
       : `\`${cmd} forget ${w.entry.id} --clean\` removes it from that file.`}`).join('\n');
-  return { text: [card, forgotten, review, checkup, rules, notes].filter(Boolean).join('\n\n'), card, review, checkup, rules, notes, here };
+  return { text: [card, forgotten, review, checkup, rules, notes].filter(Boolean).join('\n\n'), card, review, checkup, rules, notes, here, space };
 }

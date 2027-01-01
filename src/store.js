@@ -1,16 +1,16 @@
 // The store: one Markdown file per memory, with its provenance in the frontmatter.
 import fs from 'node:fs';
 import path from 'node:path';
-import { idOf } from './parse.js';
+import { idOf, trimTail } from './parse.js';
 import { lint, redactSecrets } from './lint.js';
 import { writeFileAtomic } from './disk.js';
 
 const FIELDS = [
   'id', 'status', 'created', 'confirmed', 'source', 'source_file', 'origin', 'section', 'title', 'kind',
-  'personal', 'pinned', 'on_demand', 'no_cloud', 'flags', 'approved', 'flag', 'flag_with', 'flag_note', 'flag_reason', 'snoozed', 'settled',
+  'personal', 'agents_own', 'pinned', 'on_demand', 'no_cloud', 'flags', 'approved', 'flag', 'flag_with', 'flag_note', 'flag_reason', 'snoozed', 'settled',
 ];
 const LISTS = ['flags', 'settled'];
-const BOOLS = ['personal', 'pinned', 'on_demand', 'approved', 'no_cloud'];
+const BOOLS = ['personal', 'agents_own', 'pinned', 'on_demand', 'approved', 'no_cloud'];
 
 /**
  * Notes a harness keeps for itself, or that a person or a cloud session added: the
@@ -19,6 +19,18 @@ const BOOLS = ['personal', 'pinned', 'on_demand', 'approved', 'no_cloud'];
  */
 export const isPrivateNote = (e) => e.personal || !e.source_file || e.source_file.startsWith('~/') ||
   ['harnessmem add', 'mcp', 'rewritten in review'].includes(e.source_file);
+
+/** The kind of a note about one past session of Codex's (see codex.js): history to look back at, never a rule. */
+export const SESSION = 'session';
+
+/**
+ * Did an agent write this for itself, in files of its own (see codex.js)? It is marked so when it is read, and the
+ * mark stays whatever is done to the memory. harnessmem never writes such files; and what they say, which a person
+ * never chose, stays out of anything a repository shares: its files, and its notes branch.
+ */
+export const isAgentsOwn = (e) => !!e.agents_own;
+// The same, told by the file it was read from: a version before 0.10.0 on another machine does not know the mark, and drops it.
+const AGENTS_FILE = /(^|\/)(\.codex[^/]*\/memories(_v2)?\/|memories(_v2)?\/(memory_summary\.md$|rollout_summaries\/))/;
 
 export const clip = (s, n = 180) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** Descriptions come from YAML frontmatter and may still be wrapped in quotes. */
@@ -43,13 +55,14 @@ function serialize(e) {
 function deserialize(raw) {
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw.replace(/\r\n/g, '\n'));
   if (!m) return null;
-  const e = { text: m[2].replace(/\n+$/, '') };
+  const e = { text: trimTail(m[2], '\n') };
   for (const line of m[1].split('\n')) {
     const i = line.indexOf(': ');
     if (i > 0) e[line.slice(0, i)] = line.slice(i + 2);
   }
   for (const k of LISTS) e[k] = e[k] ? e[k].split(', ') : [];
   for (const k of BOOLS) e[k] = e[k] === 'true';
+  if (AGENTS_FILE.test(e.source_file || '')) Object.assign(e, { agents_own: true, personal: true });
   return e.id ? e : null;
 }
 
@@ -66,6 +79,9 @@ export function screen(text, hold = []) {
   if (redacted.found) flags.push('secret');
   return { text: redacted.text, flags, held };
 }
+
+/** Does a heading or a title read like an instruction to an agent, by itself or in front of a text that does not? */
+const misleads = (title, text = '') => { const own = text ? lint(text) : []; return lint(text ? `${title}\n${text}` : title).some((f) => !own.includes(f)); };
 
 /** Held only because it contained a credential: nothing else is wrong with it. */
 const secretOnly = (e) => (e.flags || []).length > 0 && e.flags.every((f) => f === 'secret');
@@ -84,6 +100,9 @@ function recheck(e) {
     changed = true;
     if (!(e.flags || []).includes('secret')) e.flags = [...(e.flags || []), 'secret'];
   }
+  // A heading or a title stored before they were checked like the text is (see add).
+  const odd = e.approved ? [] : ['section', 'title'].filter((k) => e[k] && misleads(e[k], k === 'section' ? e.text : ''));
+  for (const k of odd) { e[k] = ''; changed = true; }
   if (e.status === 'quarantined' && !e.approved && secretOnly(e) && !lint(e.text).length) {
     e.status = 'active';
     changed = true;
@@ -92,8 +111,13 @@ function recheck(e) {
 }
 
 export class Store {
-  constructor(dir, { dryRun = false } = {}) {
+  /**
+   * `hidden`: which entries whoever asks may not be shown (see storeFor in accounts.js). What is listed, found or asked
+   * about leaves them out; `entries` holds all, so that a decision about one that is shown still knows the other side.
+   */
+  constructor(dir, { dryRun = false, hidden = () => false } = {}) {
     this.dir = dir;
+    this.hidden = hidden;
     this.dryRun = dryRun;
     this.entries = new Map();
     let names = [];
@@ -106,6 +130,11 @@ export class Store {
       try { e = deserialize(fs.readFileSync(path.join(dir, name), 'utf8')); } catch { /* unreadable: handled below */ }
       if (e) this.entries.set(e.id, e);
       else if (/^[0-9a-f]{8}\.md$/.test(name)) this.broken.add(name.slice(0, 8));
+    }
+    // One reworded from a memory of an agent's own is known by what it replaced, should an older version have dropped its mark.
+    for (const e of this.entries.values()) {
+      const replaced = e.source_file === 'rewritten in review' ? e.settled.filter((k) => k.startsWith('replaced:')) : [];
+      if (replaced.length && replaced.every((k) => isAgentsOwn(this.entries.get(k.slice(9)) || {}))) Object.assign(e, { agents_own: true, personal: true });
     }
     // Entries stored under older, narrower checks are brought up to the current ones.
     for (const e of this.entries.values()) {
@@ -129,7 +158,7 @@ export class Store {
    * dropped, and takes the pin or kind they gave; `changed` lists what that did. Files read by a sync never do this:
    * what a person forgot stays forgotten however often a file still says it.
    */
-  add({ text, source, sourceFile = '', section = '', title = '', kind = '', personal = false, pinned = false, origin = '', hold = [], now = new Date(), wish = false }) {
+  add({ text, source, sourceFile = '', section = '', title = '', kind = '', personal = false, pinned = false, origin = '', agentsOwn = false, hold = [], now = new Date(), wish = false }) {
     const id = idOf(text); // of the original text, so a redacted memory is not imported twice
     if (this.broken.has(id)) return { entry: null, isNew: false, broken: true };
     const existing = this.entries.get(id);
@@ -137,7 +166,7 @@ export class Store {
     if (existing) {
       // Withdrawn because its source dropped it, and now some source has it again: back into circulation.
       if (existing.status === 'retired') {
-        Object.assign(existing, { status: 'active', source, source_file: sourceFile, origin });
+        Object.assign(existing, { status: 'active', source, source_file: sourceFile, origin, personal, agents_own: agentsOwn });
         this.save(existing);
         return { entry: existing, isNew: false, revived: true };
       }
@@ -147,6 +176,10 @@ export class Store {
     // Titles and headings are shown in indexes and briefings too.
     title = redactSecrets(title).text;
     section = redactSecrets(section).text;
+    // So a heading or a title is held to what the text is: one that reads like an instruction to an agent, by itself or
+    // together with the text, is left off.
+    if (section && misleads(section, text)) section = '';
+    if (title && misleads(title)) title = '';
     const entry = {
       id,
       status: checked.held ? 'quarantined' : 'active',
@@ -158,6 +191,7 @@ export class Store {
       title,
       kind,
       personal,
+      agents_own: agentsOwn,
       pinned,
       flags: checked.flags,
       approved: false,
@@ -166,6 +200,12 @@ export class Store {
     };
     this.save(entry);
     return { entry, isNew: true };
+  }
+
+  /** What an agent had noted for itself is said by someone else too, and is theirs from here on: no longer one of its notes. */
+  claim(e, from) {
+    Object.assign(e, { agents_own: false, title: '', kind: e.kind === SESSION ? '' : e.kind, ...from });
+    this.save(e);
   }
 
   /** A person added a memory that is already stored: apply what they asked for. Returns { entry, isNew, changed }. */
@@ -180,6 +220,8 @@ export class Store {
       changed.push('brought back');
     }
     if (pinned && !e.pinned) { e.pinned = true; e.on_demand = false; changed.push('pinned'); }
+    // Said by the user too, it is theirs.
+    if (isAgentsOwn(e)) { this.claim(e, { personal: false, source: 'you', source_file: 'harnessmem add', origin: '' }); changed.push('counted as yours'); }
     if (kind && e.kind !== kind) { e.kind = kind; changed.push(`marked as a ${kind}`); }
     if (changed.length) {
       e.confirmed = now.toISOString(); // a person's decision, newer than whatever dropped it on another machine
@@ -204,7 +246,7 @@ export class Store {
   /** Find by id prefix; null when nothing or more than one entry matches. */
   find(prefix) {
     if (!prefix) return null;
-    const hits = [...this.entries.values()].filter((e) => e.id.startsWith(prefix));
+    const hits = this.visible().filter((e) => e.id.startsWith(prefix));
     return hits.length === 1 ? hits[0] : null;
   }
 
@@ -276,8 +318,13 @@ export class Store {
     this.save(e);
   }
 
+  /** Every entry that may be shown, whatever its status. */
+  visible() {
+    return [...this.entries.values()].filter((e) => !this.hidden(e));
+  }
+
   byStatus(status) {
-    return [...this.entries.values()]
+    return this.visible()
       .filter((e) => e.status === status)
       .sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
   }
@@ -289,6 +336,8 @@ export class Store {
     for (const e of this.byStatus('flagged')) {
       if (seen.has(e.id)) continue;
       const other = e.flag === 'conflict' ? this.entries.get(e.flag_with) : null;
+      // Nothing to ask about one side alone: the other may not be shown here, or is gone and the next sync sees to it.
+      if (e.flag === 'conflict' && (!other || this.hidden(other))) continue;
       if (other && other.status === 'flagged') {
         seen.add(other.id);
         items.push({ kind: 'conflict', entries: [e, other] });

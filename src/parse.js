@@ -6,13 +6,22 @@ export const END = '<!-- harnessmem:end -->';
 const START_LINE =
   `${START} (managed by harnessmem: use \`harnessmem add\` / \`harnessmem forget\`; edits here are overwritten) -->`;
 
+/**
+ * Text without the given characters at its end. A pattern such as /x+$/ looks again from every x in the text, so a
+ * long run of them in the middle would take a time that grows with its square; this looks at the end only.
+ */
+export function trimTail(text, chars) {
+  let end = text.length;
+  while (end > 0 && chars.includes(text[end - 1])) end--;
+  return end === text.length ? text : text.slice(0, end);
+}
+
 /** Canonical form used to decide whether two memories are the same one. */
 export function normalize(text) {
-  return text
+  return trimTail(text
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[.;]+$/, '')
+    .trim(), '.;')
     .toLowerCase();
 }
 
@@ -33,7 +42,7 @@ const FENCE_RE = /^\s*(```+|~~~+)/;
  * Which lines sit inside a code fence. Only a fence that actually closes counts: an opener
  * with no closer is ordinary text, so one stray ``` cannot swallow the rest of a file.
  */
-function fencedLines(lines) {
+export function fencedLines(lines) {
   const inside = new Array(lines.length).fill(false);
   for (let i = 0; i < lines.length; i++) {
     const open = FENCE_RE.exec(lines[i]);
@@ -158,6 +167,14 @@ export function importsOf(text) {
   return out;
 }
 
+/** A heading line as { level, name }, without the marks that may close it, or null. */
+function headingOf(line) {
+  const m = /^(#{1,6})\s+([^]*)$/.exec(line);
+  if (!m) return null;
+  const name = trimTail(m[2], '#').trimEnd();
+  return /[\r\u2028\u2029]/.test(name) ? null : { level: m[1].length, name };
+}
+
 const LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+/;
 // A line of only ---, ***, ___ or === is a divider or a heading underline, never a memory.
 const RULE_LINE = /^\s*([-*_=]\s*){3,}$/;
@@ -190,7 +207,7 @@ export function parseItems(raw, { known = null } = {}) {
 
   const flush = () => {
     if (block.length) {
-      let text = block.join('\n').replace(/\s+$/, '');
+      let text = block.join('\n').trimEnd();
       if (LIST_ITEM.test(text) && !grouped) text = text.replace(LIST_ITEM, '');
       text = text.trim();
       // Text that quotes harnessmem's own markers (an example of the block, say) is never stored.
@@ -224,9 +241,9 @@ export function parseItems(raw, { known = null } = {}) {
       continue;
     }
     if (RULE_LINE.test(line)) continue;
-    const heading = /^(#{1,6})\s+(.*?)\s*#*$/.exec(line);
+    const heading = headingOf(line);
     // A top-level heading is the file's title, not a topic; only lower headings name a section.
-    if (heading) { flush(); section = heading[1].length > 1 ? heading[2] : ''; continue; }
+    if (heading) { flush(); section = heading.level > 1 ? heading.name : ''; continue; }
     if (/^@\S+$/.test(trimmed)) { flush(); continue; }
     if (LIST_ITEM.test(line) && !grouped) {
       const leadIn = block.length && !LIST_ITEM.test(block[0]) && /:\s*$/.test(block[block.length - 1]);

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { syncAll, display, projectTravels, forgottenElsewhere } from './sync.js';
-import { Store } from './store.js';
+import { Store, isAgentsOwn } from './store.js';
 import { HARNESSES } from './adapters.js';
 import { MAIN, foundApps } from './accounts.js';
 import { heldWhy, origin } from './review.js';
@@ -16,9 +16,23 @@ import { hooksOffer } from './firstrun.js';
 import { hooklessWhy } from './cli-args.js';
 import { bold, dim, green, yellow, cyan, oneLine, plural, unloaded, title, hookDirs, showsHeld, shownText, pendingHere, inView, undecidedHere, noAgents, noAgentsLine } from './cli-common.js';
 
+/**
+ * A sync's reports as this session may hear them. In a separate account's, what was done for your other accounts is theirs
+ * to hear about, not this one's; and so is what an agent of theirs wrote for itself about the project (see storeFor).
+ */
+function reportFor(ctx, all) {
+  if (!ctx.view) return all;
+  const mine = (e) => !isAgentsOwn(e);
+  return all.filter((r) => inView(ctx, r.scope, r.space)).map((r) => {
+    if (r.scope !== 'project') return r;
+    r.store.hidden = isAgentsOwn;
+    const flagged = r.flagged.filter((e) => mine(e) && !(e.flag_with && isAgentsOwn(r.store.entries.get(e.flag_with) || {})));
+    return { ...r, ...r.apart, imported: r.imported.filter(mine), quarantined: r.quarantined.filter(mine), retired: (r.retired || []).filter(mine), flagged };
+  });
+}
+
 export function printSync(ctx, all, { dryRun, quiet = false }) {
-  // In a separate account's session, what was done for your other accounts is theirs to hear about, not this one's.
-  const reports = ctx.view ? all.filter((r) => inView(ctx, r.scope, r.space)) : all;
+  const reports = reportFor(ctx, all);
   reports.notes = all.notes;
   const out = [];
   const notes = []; // warnings: always shown
@@ -192,7 +206,7 @@ export function printAccounts(ctx) {
 /** `harnessmem status`. */
 export function status(ctx, opts) {
   // Looking must not reach out to the network (or run anything a remote's settings name).
-  const reports = syncAll(ctx, { ...opts, dryRun: true, offline: true }).filter((r) => inView(ctx, r.scope, r.space));
+  const reports = reportFor(ctx, syncAll(ctx, { ...opts, dryRun: true, offline: true }));
   if (ctx.view && ctx.view.space === null) console.log(undecidedHere);
   for (const r of reports) {
     const scope = ctx.scopes.find((s) => s.name === r.scope && (s.space || MAIN) === r.space);
@@ -217,7 +231,7 @@ export function status(ctx, opts) {
   const synced = ctx.view ? ', synced through its git remote' : `, synced with ${url}`;
   console.log(dim(`\nStore: ${display(ctx, ctx.root)}${url ? synced : ' (this machine only; `harnessmem remote <git-url>` to sync between machines)'}`));
   if (!ctx.project) console.log(dim('Not inside a project, so only your user-level memory is shown.'));
-  const items = checkupItems(ctx, { reports });
+  const items = checkupItems(ctx, { reports, spaces: ctx.view ? new Set([ctx.view.space]) : null });
   const checkup = checkupState(ctx, items);
   const tidy = checkup.due ? '' : tidyNotice(modelChanges(ctx), items.filter((i) => i.kind === 'general').length);
   if (tidy) console.log(dim(tidy));
