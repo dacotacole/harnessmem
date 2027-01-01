@@ -28,7 +28,7 @@ There are two scopes: **you** (the user-level files that apply in every project)
 
 An out-of-date checkout does not feed old rules back in. If a guidance file here has been changed on the repository's main branch since this branch split off, and neither this branch's commits nor an uncommitted edit touched it, harnessmem reads the main branch's version of that file instead (as far as this clone has fetched it) and says so. The file on disk is left as it is.
 
-What Claude Code notes about *you* while working in one project (your role, how you like to work) is about you, not that project, so it is shared as a preference in every project and with every agent. Notes about the project stay with the project. `"promote_user_notes": false` in the config keeps them where they were written. Cloud sessions see them only with `harnessmem project cloud on --with-preferences`. A project store from an older version is carried over note by note, with every decision you made about it.
+What Claude Code notes about *you* while working in one project (your role, how you like to work) is about you, not that project, so it is shared as a preference in every project and with every agent. Notes about the project stay with the project. The preferences in Codex's own memories are shared the same way. `"promote_user_notes": false` in the config keeps both where they were written. Cloud sessions see them only with `harnessmem project cloud on --with-preferences`, and never what Codex wrote for itself. A project store from an older version is carried over note by note, with every decision you made about it.
 
 A memory follows its source. Edit a rule in the file it came from and the old wording is withdrawn from every harness while the new wording takes its place; delete it there, or delete the whole file, and it is withdrawn. Only the machine and checkout that first imported a memory can withdraw it this way, so an older clone or a second computer never removes something it simply has not seen. A memory you pinned stays.
 
@@ -36,7 +36,7 @@ A git worktree is a branch's own checkout. The rules its files share with the de
 
 ## What one agent learns, the others are told
 
-Much of what an agent learns about a project never reaches a shared file. Claude Code keeps its own private notes per project; other harnesses cannot see them, and they do not belong in a file your team shares through git.
+Much of what an agent learns about a project never reaches a shared file. Claude Code keeps its own private notes per project, and so does Codex once you turn its memories on ([what is read](HARNESSES.md#codexs-own-memories)); other harnesses cannot see them, and they do not belong in a file your team shares through git.
 
 With hooks installed, harnessmem hands each harness a short briefing when a session starts: the private notes your other agents keep about this project that it has not been given any other way. Nothing is written into the repository.
 

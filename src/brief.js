@@ -11,7 +11,8 @@ import { HARNESSES, harnessId } from './adapters.js';
 import { selectForBudget } from './flags.js';
 import { DEFAULTS, readLocal } from './config.js';
 import { display, hidePath } from './sync.js';
-import { isPrivateNote, titleOf, clip } from './store.js';
+import { isPrivateNote, isAgentsOwn, titleOf, clip } from './store.js';
+import { MAIN } from './accounts.js';
 
 /** A hook format, the harness it belongs to, and whose files that harness reads. */
 export const BRIEF = {
@@ -58,8 +59,11 @@ export function readsFor(format, project) {
   return reads;
 }
 
-/** The private project notes this harness has not been given any other way. */
-export function unseen(reports, format, project) {
+/**
+ * The private project notes this harness has not been given any other way. `space`: the account the session runs as.
+ * What an agent wrote for itself stays with the account it wrote it in, which is always the main one (see buildScopes).
+ */
+export function unseen(reports, format, project, space = MAIN) {
   const report = reports.find((r) => r.scope === 'project');
   const who = BRIEF[format];
   if (!report || !who) return [];
@@ -69,7 +73,7 @@ export function unseen(reports, format, project) {
     for (const id of report.delivered.get(h) || []) has.add(id);
   }
   // A rule the user moved to this project only is told as a rule (projectRules in start.js), not as background.
-  return report.active.filter((e) => !has.has(e.id) && isPrivateNote(e) && !(e.settled || []).some((k) => k.startsWith('only-here:')));
+  return report.active.filter((e) => !has.has(e.id) && isPrivateNote(e) && (space === MAIN || !isAgentsOwn(e)) && !(e.settled || []).some((k) => k.startsWith('only-here:')));
 }
 
 /**
@@ -78,8 +82,8 @@ export function unseen(reports, format, project) {
  * count: the most useful notes go first, short ones in full and longer ones by title, and the
  * rest are left to the store's index. The folder and the source are stated once, not per line.
  */
-export function briefing(ctx, reports, format) {
-  const entries = unseen(reports, format, ctx.project);
+export function briefing(ctx, reports, format, space = MAIN) {
+  const entries = unseen(reports, format, ctx.project, space);
   if (!entries.length) return '';
   const scope = ctx.scopes.find((s) => s.name === 'project');
   const dir = display(ctx, scope.storeDir);

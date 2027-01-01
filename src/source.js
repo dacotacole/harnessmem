@@ -8,6 +8,9 @@ import { idOf, parseItems, stripFrontmatter } from './parse.js';
 import { writeFileAtomic } from './disk.js';
 import { readLocal, writesProject } from './config.js';
 import { spawnGit } from './run.js';
+import { isAgentsOwn } from './store.js';
+import { HARNESSES } from './adapters.js';
+import { agentsMemory } from './codex.js';
 
 function resolvePath(ctx, shown) {
   if (!shown || shown === 'mcp' || !/[\\/.]/.test(shown)) return null;
@@ -53,11 +56,13 @@ export const READ_ONLY_NOTE = 'That file is committed to this repository, and ha
  *   { file, kind: 'lines', start, end, text }  part of a file (any number of lines)
  *   { file, kind: 'file', text, index }        the whole file is this one memory; `index`
  *                                              is a line in a sibling MEMORY.md that links to it
+ * What an agent keeps for itself is never offered: it writes those files over again, so a line taken out would come back.
  * `readOnly` is true when the file is one harnessmem may not write (see readOnlyFile): it is not deleted there.
  */
 export function findSource(ctx, entry) {
+  if (isAgentsOwn(entry)) return null;
   const file = resolvePath(ctx, entry.source_file);
-  if (!file) return null;
+  if (!file || agentsMemory(file)) return null;
   let raw;
   try { raw = fs.readFileSync(file, 'utf8'); } catch { return null; }
   // A file with frontmatter whose whole body is this memory (a rule file, or a memory
@@ -78,6 +83,17 @@ export function findSource(ctx, entry) {
     return { file, shown: shownSource(ctx, entry.source_file), kind: 'lines', start: item.start, end: item.end, text: raw.split(/\r?\n/).slice(item.start, item.end + 1).join('\n'), readOnly: readOnlyFile(ctx, file) };
   }
   return null;
+}
+
+/** What to say after forgetting something an agent noted for itself, which it goes on reading, or ''. */
+export function agentKeeps(entries) {
+  // Reworded since, it is recorded as the user's, and which agent it came from is no longer said.
+  const who = (e) => (e.source !== 'extra' && HARNESSES[e.source]) || 'the agent that noted it';
+  const own = entries.filter((e) => isAgentsOwn(e) && e.source_file !== 'rewritten in review');
+  return [...new Set(own.map(who))].map((name) => {
+    const theirs = own.filter((e) => who(e) === name);
+    return `${name[0].toUpperCase()}${name.slice(1)} still has ${theirs.length === 1 ? 'it' : theirs.map((e) => e.id).join(' and ')} in its own memories, which harnessmem only reads: to remove it there too, ask ${name} to forget it.`;
+  }).join(' ');
 }
 
 /** A short description for the question "delete this too?". */

@@ -26,7 +26,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { readLocal, writeLocal, updateConfig } from './config.js';
 import { remoteUrl } from './git.js';
-import { Store } from './store.js';
+import { Store, isAgentsOwn } from './store.js';
 import { t3Folders } from './t3.js';
 
 export const MAIN = 'main';
@@ -246,6 +246,16 @@ export function sessionSlot(accounts, env = process.env, format = '') {
   if (env.CLAUDE_CONFIG_DIR) return currentSlot(accounts, 'claude', env);
   if (env.CODEX_HOME) return currentSlot(accounts, 'codex', env);
   return null;
+}
+
+/**
+ * A scope's store as a session of one account may see it. A project's notes are the project's, whichever account asks,
+ * with one exception: what an agent wrote for itself (isAgentsOwn). Of a project that is only ever read from the accounts
+ * in main (see buildScopes), and a session kept separate does not find it there. `spaces`: those the session belongs to,
+ * as a Set; none named means every account may be shown.
+ */
+export function storeFor(scope, spaces = null, opts = {}) {
+  return new Store(scope.storeDir, { ...opts, hidden: scope.name === 'project' && spaces && !spaces.has(MAIN) ? isAgentsOwn : undefined });
 }
 
 /** The space a session may see: its account's, main when it is unknown, null while its account is undecided. */

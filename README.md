@@ -26,12 +26,23 @@ Before you run it, know what it does to your files. The first sync on a machine 
 
 No server, no account, nothing running between syncs. Only harnesses found on your machine are read, written or mentioned.
 
+## What it touches
+
+You are letting a tool read what your agents know about you, so here is all of it:
+
+- **Reads** the instruction and memory files listed in [docs/HARNESSES.md](docs/HARNESSES.md), and a few settings beside them (which account is signed in, which model and memory layout is in use, which hooks are installed, which chats Codex imported from Claude Code). It does not open your chat transcripts or read your login tokens.
+- **Writes** its own marked block in your agents' files, the session hooks if you install them, and its store in `~/.harnessmem`. Claude Code's and Codex's own memories are theirs: it changes one of Claude Code's only when you agree to delete it, and never Codex's. A line you wrote yourself in an agent's file is taken out only when you forget it and say so (`--clean`).
+- **Sends** nothing, unless you ask it to. There is no telemetry, no account and no server of harnessmem's. Its only way onto the network is `git`, and only to a remote you set (`harnessmem remote`) or a project's own repository you switched on (`harnessmem project cloud on`). `npx` and `npm` download the package itself.
+- **Runs** `git`, and itself when a hook fires. It has no dependencies, so the code in [`src/`](src) is all there is to read.
+
+Passwords, keys and tokens it recognises are removed before anything is stored. What that catches, and what it does not, is in [docs/SECURITY.md](docs/SECURITY.md).
+
 ## Works with
 
 | Harness | What it reads and writes | Session hook |
 |---|---|---|
 | Claude Code | `CLAUDE.md`, `.claude/rules/`, and the private auto-memory it writes itself | Seen firing in real sessions |
-| Codex | `AGENTS.md` | Passes `hooks check`; not yet seen in a real session |
+| Codex | `AGENTS.md`; also reads the memories it writes itself, when you have them on | Seen firing in real sessions |
 | Grok Build (formerly Cursor) | `.cursor/rules/`, `AGENTS.md` | Passes `hooks check`; not yet seen in a real session |
 | Antigravity / Gemini CLI | `GEMINI.md`, `AGENTS.md` | Antigravity: passes `hooks check`; not yet seen in a real session |
 | opencode, GitHub Copilot, Windsurf, Cline, Grok Build terminal | Their rule files and `AGENTS.md` | None: their files are updated when you sync, or when another harness's hook does |
@@ -44,7 +55,7 @@ Every file it reads and writes for each harness is in [docs/HARNESSES.md](docs/H
 - **A briefing at session start.** With hooks installed, each agent is told, when a session starts, what your other agents noted privately about this project, such as Claude Code's own auto-memory. Nothing is written into the repository.
 - **Conflicts held back from every agent.** When "Use pnpm" meets "Use npm", both are taken out of every harness's block until you decide, and agents are told the topic is open so they ask instead of guessing.
 - **A line budget.** Each harness gets at most 40 lines (a long line counts as several), filled first with pins, corrections and what only you know: your tools, paths and commands. The rest is not loaded, and stays one search away.
-- **Questions where you already are.** With hooks installed, the agent puts conflicts and the 90-day memory checkup to you in its own question pop-up, and runs the command that records your answer. That needs a hook that runs, and only Claude Code's has been seen running in a real session so far. Without one, `harnessmem review` and `harnessmem tidy` ask you in the terminal: type a number or letter and press Enter.
+- **Questions where you already are.** With hooks installed, the agent puts conflicts and the 90-day memory checkup to you in its own question pop-up, and runs the command that records your answer. That needs a hook that runs; Claude Code's and Codex's have been seen running in real sessions so far. Without one, `harnessmem review` and `harnessmem tidy` ask you in the terminal: type a number or letter and press Enter.
 
 Several accounts, a git remote between machines, cloud sessions, the MCP server and T3 Code do nothing until you turn them on.
 
@@ -78,7 +89,7 @@ Pins and corrections come first. A memory written under a heading keeps the head
 
 If every tool you use reads one committed file, do that. You do not need harnessmem. It starts to matter when:
 
-- **The memory is not in a file you can link.** Claude Code's auto-memory and `CLAUDE.local.md` are private, per project, and outside the repository; other harnesses keep their own.
+- **The memory is not in a file you can link.** Claude Code's auto-memory and `CLAUDE.local.md` are private, per project, and outside the repository; Codex keeps its own memories in files only Codex reads.
 - **Two sources disagree.** A symlink gives you whichever line was written last. harnessmem holds both back and asks you once.
 - **Size.** A symlinked file is loaded whole into every conversation.
 - **Cloud sessions and other machines** see the repository or nothing. harnessmem can publish a project's private notes to a side branch for cloud sessions, and keep your own preferences in step across machines through a private git repository.
@@ -103,8 +114,9 @@ If every tool you use reads one committed file, do that. You do not need harness
 ## What to know before you rely on it
 
 - The conflict check compares wording, not meaning: it catches direct contradictions between short statements. Subtler ones are caught only when an agent notices and reports them.
-- Only Claude Code's session hook has been seen firing in real sessions. The others are written from each harness's documentation and pass `harnessmem hooks check`.
-- It syncs instructions and memories, not skills, commands or hooks, and Codex's and Grok Build's own generated memories are not read.
+- Claude Code's and Codex's session hooks have been seen firing in real sessions. The others are written from each harness's documentation and pass `harnessmem hooks check`.
+- Codex's own memories are off until you turn them on in Codex, and it writes them only once a session has been idle for a while. Until then there is nothing of its own for harnessmem to pass on.
+- It syncs instructions and memories, not skills, commands or hooks, and Grok Build's own generated memories are not read.
 - Windows paths are untested.
 
 The full list is in [docs/LIMITS.md](docs/LIMITS.md).

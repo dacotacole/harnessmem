@@ -6,7 +6,7 @@
 $ harnessmem hooks install
 ✓ Claude Code will sync when a session starts and ends (~/.claude/settings.json)
 ✓ Codex will sync when a session starts and ends (~/.codex/hooks.json)
-  Codex skips a new hook until you approve it: run /hooks in Codex once and trust the two harnessmem entries.
+  Codex skips a new hook until you approve it: it asks the next time it starts (or run /hooks there); trust the two harnessmem entries.
 ✓ Grok Build (Cursor) will sync when a session starts and ends (~/.cursor/hooks.json)
 ✓ Antigravity will sync when a session starts (~/.gemini/config/hooks.json)
 ```
@@ -33,10 +33,10 @@ $ harnessmem hooks check
 ✓ Codex: the hook ran in a plain environment in 0.1s and had nothing to add
 $ harnessmem hooks status
 ✓ Claude Code: hook installed, last started by Claude Code at 2026-12-10 03:12 UTC
-? Codex: hook installed, never run by Codex itself yet
+✓ Codex: hook installed, last started by Codex at 2026-12-10 09:40 UTC
 ```
 
-A run made by `hooks check` is marked as one and never counts as the app running the hook. Where things stand today: Claude Code's hook has been seen firing in real sessions. Codex's, Grok Build's and Antigravity's pass `hooks check` and are written from each harness's own documentation (sources in [HARNESSES.md](HARNESSES.md)), but a real session of each has not yet been seen to run one. Start a session in the app after installing, run `harnessmem hooks status`, and the `?` becomes a `✓` or tells you what to look at. The same goes for a Claude Code or Codex account started by an app such as T3 Code: its hook belongs to that account's folder, and `hooks status` lists it separately.
+A run made by `hooks check` is marked as one and never counts as the app running the hook. Where things stand today: Claude Code's hooks have been seen firing in real sessions. So have Codex's (CLI 0.180.0, in an interactive session with the hooks trusted at Codex's own prompt, and in `codex exec`), with the briefing reaching the model. Grok Build's and Antigravity's pass `hooks check` and are written from each harness's own documentation (sources in [HARNESSES.md](HARNESSES.md)), but a real session of each has not yet been seen to run one. Start a session in the app after installing, run `harnessmem hooks status`, and the `?` becomes a `✓` or tells you what to look at. The same goes for a Claude Code or Codex account started by an app such as T3 Code: its hook belongs to that account's folder, and `hooks status` lists it separately.
 
 Where a person declared the hooks themselves in Codex's `config.toml`, harnessmem sees them (status says which file), does not install a second copy, and does not rewrite them; `hooks check` says that one has to be shown by starting a session.
 
@@ -46,6 +46,6 @@ The first time you run a sync by hand in a terminal, harnessmem offers once to i
 
 `harnessmem hooks status` shows which hooks are installed and what the most recent runs did (which project each found, how much it passed on, and whether the end-of-session sync reached the remote), which is the first place to look if an agent seems not to have been told something. `harnessmem brief --for <harness>` shows exactly what a session start would say, questions included, without marking anything as asked.
 
-- Codex runs a new hook only after you trust it with `/hooks`.
+- Codex runs a new hook only after you trust it: it asks the next time it starts, or run `/hooks`.
 - Antigravity has no session-end event, so what a session taught is picked up when the next one starts.
 - Other harnesses can call `harnessmem hook start` and `harnessmem hook end` from their own lifecycle hooks. `--format` picks the shape of the output: `claude` (plain text, the default), `codex` (plain text), `cursor` (`{"additional_context": …}`) or `antigravity` (`{"injectSteps": …}`). The project comes from the session details on stdin (`cwd` or a workspace folder), or from `CLAUDE_PROJECT_DIR` or `CURSOR_PROJECT_DIR`, or else the folder it runs in.

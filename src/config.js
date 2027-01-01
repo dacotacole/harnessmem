@@ -43,6 +43,7 @@ export const DEFAULTS = {
   projects: {},
   // What Claude Code notes about you (its "user" notes) while in one project is shared as a
   // preference in every project. false keeps such notes with the project they were written in.
+  // What Codex's own memories say about you is shared the same way, and stays in Codex with false.
   promote_user_notes: true,
   // What was decided about each signed-in account (see `harnessmem accounts`), so another machine reaches
   // the same decision: { "<account id>": { space } }. Written by harnessmem; the id is a hash, never an email address.

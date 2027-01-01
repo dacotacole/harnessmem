@@ -11,9 +11,12 @@
 // detect: harnessmem creates the file when one of these paths exists (the harness is installed)
 // fallback: when the file is missing the harness reads this one instead, so
 //        creating the file would hide the fallback's content from it; harnessmem leaves it alone
+// codex: one of the files Codex keeps its own memories in, read by codex.js; idle: Codex does not use that
+//        one here, so what it once taught is withdrawn
 // readsAgentsMd: the harness also loads AGENTS.md, so anything there is already known to it
 import fs from 'node:fs';
 import path from 'node:path';
+import { codexPreferences, codexProjectNotes } from './codex.js';
 
 export const HARNESSES = {
   'claude-code': 'Claude Code',
@@ -183,9 +186,10 @@ export function singleFiles(home) {
  * The user-level files for one space. `slots` are the accounts (Claude Code, Codex) that belong to it;
  * `legacy` names agents whose default folder was not found, so their usual files are still listed.
  * Only the main space also reads ai-memory and extra sources, and holds the single-set harnesses
- * (minus `held`, those still waiting for a decision).
+ * (minus `held`, those still waiting for a decision). `promote` false keeps what Codex noted about the user
+ * with Codex, as it keeps Claude Code's with the project it was written in.
  */
-export function userFiles(home, extra = [], aiMemory = 'auto', project = null, { slots = null, legacy = ['claude-code', 'codex'], space = 'main', held = new Set() } = {}) {
+export function userFiles(home, extra = [], aiMemory = 'auto', project = null, { slots = null, legacy = ['claude-code', 'codex'], space = 'main', held = new Set(), promote = true } = {}) {
   const h = (...p) => path.join(home, ...p);
   const mine = slots || [
     { key: 'claude-code', harness: 'claude-code', dir: h('.claude') },
@@ -194,7 +198,9 @@ export function userFiles(home, extra = [], aiMemory = 'auto', project = null, {
   const all = [...mine, ...(space === 'main' && slots ? legacy.map((f) => ({ key: f, harness: f, dir: h(FAMILY_BASE[f]) })) : [])];
   const claude = all.filter((s) => s.harness === 'claude-code').map((s) => claudeFiles(s, project));
   const codex = all.filter((s) => s.harness === 'codex').map(codexAccountFile);
-  if (space !== 'main') return [...claude.flatMap((c) => c.notes), ...claude.flatMap((c) => c.guidance), ...codex];
+  // Last, so that a memory also written in a file of the user's own is recorded as coming from there.
+  const learned = all.filter((s) => s.harness === 'codex').flatMap((s) => codexPreferences(s, { on: promote }));
+  if (space !== 'main') return [...claude.flatMap((c) => c.notes), ...claude.flatMap((c) => c.guidance), ...codex, ...learned];
   return [
     // What Claude Code noted about the user while working in this project is about the user, not the
     // project, so it belongs with their preferences everywhere. `foreign`: Claude Code only sees it here.
@@ -204,6 +210,7 @@ export function userFiles(home, extra = [], aiMemory = 'auto', project = null, {
     ...claude.flatMap((c) => c.guidance),
     ...codex,
     ...singleFiles(home).filter((f) => !held.has(f.harness)),
+    ...learned,
   ];
 }
 
@@ -258,5 +265,7 @@ export function projectFiles(home, project, { promote = true, slots = null } = {
     { harness: 'grok', path: p('.grok', 'rules'), mode: 'read' },
     { harness: 'cline', path: p('.clinerules'), mode: 'read' },
     { harness: 'cline', path: p('.cline', 'rules'), mode: 'read' },
+    // What Codex noted for itself about this project, whichever of the user's accounts it was signed in to.
+    ...(slots || [{ key: 'codex', harness: 'codex', dir: h('.codex') }]).filter((s) => s.harness === 'codex').flatMap(codexProjectNotes),
   ];
 }

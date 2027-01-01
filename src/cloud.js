@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnGit } from './run.js';
 import { HARNESSES } from './adapters.js';
-import { isPrivateNote, titleOf, clip } from './store.js';
+import { isPrivateNote, isAgentsOwn, titleOf, clip } from './store.js';
 import { stripFrontmatter } from './parse.js';
 import { trackedPaths } from './flags.js';
 import { readLocal, writeLocal } from './config.js';
@@ -189,7 +189,7 @@ export function cloudPull(ctx, scope, store, now = new Date()) {
 export function cloudPush(ctx, scope, store, pulled, { dryRun = false, preferences = [] } = {}) {
   const project = ctx.project;
   const branch = pulled.branch;
-  const entries = store.byStatus('active').filter((e) => isPrivateNote(e) && !e.no_cloud);
+  const entries = store.byStatus('active').filter((e) => isPrivateNote(e) && !e.no_cloud && !isAgentsOwn(e)); // what an agent wrote for itself is never published
   const out = { published: entries.length, changed: false, warnings: [] };
   if (!pulled.reachable) return out;
   const files = {

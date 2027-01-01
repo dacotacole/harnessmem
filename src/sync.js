@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnGit } from './run.js';
-import { Store, isPrivateNote, storeIndex } from './store.js';
+import { Store, isPrivateNote, isAgentsOwn, storeIndex, SESSION } from './store.js';
+import { agentsMemory, sessionOf } from './codex.js';
 import { userFiles, projectFiles, claudeFiles, codexAccountFile, singleFiles, projectKey, projectIdentity, mainCheckout, originUrl, worktreesOf } from './adapters.js';
 import { loadAccounts, MAIN } from './accounts.js';
 import { DEFAULTS, loadConfig, readLocal, writeLocal, updateConfig, syncedProjects, machineId, writesProject } from './config.js';
@@ -15,6 +16,8 @@ import { parseItems, stripFrontmatter, stripBlock, idOf, importsOf, renderBlock,
 import { writeFileAtomic, acquireLock, lockHolder, failureReason, testPause, sleep } from './disk.js';
 
 const exists = (p) => fs.existsSync(p);
+/** Is this path really not there? One that may not be looked at is not gone. */
+const absent = (p) => { try { fs.statSync(p); return false; } catch (err) { return err.code === 'ENOENT' || err.code === 'ENOTDIR'; } };
 const readText = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 
 /**
@@ -41,6 +44,7 @@ function outside(project, file) {
 const outsideError = (real) => Object.assign(new Error(`it is a link to ${real}, outside the project, so harnessmem does not read it`), { code: 'EOUTSIDE' });
 
 function findProject(cwd, home) {
+  if (agentsMemory(cwd)) return null; // Codex keeps its memories in a git repository, and works on them there
   for (let dir = cwd; ; dir = path.dirname(dir)) {
     if (dir === home) break;
     if (exists(path.join(dir, '.git'))) return dir;
@@ -110,17 +114,71 @@ function adoptProject(ctx, scope) {
 
 function buildScopes(ctx) {
   const { home, root, project, config, accounts, resolved } = ctx;
-  const promoted = config.promote_user_notes === false ? null : project;
+  const promote = config.promote_user_notes !== false;
+  const promoted = promote ? project : null;
   const accepted = accounts.slots.filter((s) => s.state === 'accepted');
   const inSpace = (space) => accepted.filter((s) => s.space === space && s.kind !== 'single');
   return [
-    { name: 'user', space: MAIN, storeDir: path.join(root, 'user'), files: userFiles(home, config.extra_sources || [], config.ai_memory, promoted, { slots: inSpace(MAIN), legacy: accounts.legacy, held: accounts.held }), base: home },
+    { name: 'user', space: MAIN, storeDir: path.join(root, 'user'), files: userFiles(home, config.extra_sources || [], config.ai_memory, promoted, { slots: inSpace(MAIN), legacy: accounts.legacy, held: accounts.held, promote }), base: home },
     // An account kept apart from the rest has a store of its own, so nothing is shared by accident.
-    ...accounts.spaces.map((space) => ({ name: 'user', space, storeDir: path.join(root, 'spaces', space), files: userFiles(home, [], false, promoted, { slots: inSpace(space), space }), base: home })),
+    ...accounts.spaces.map((space) => ({ name: 'user', space, storeDir: path.join(root, 'spaces', space), files: userFiles(home, [], false, promoted, { slots: inSpace(space), space, promote }), base: home })),
     ...(project
-      ? [{ name: 'project', ...resolved, storeDir: path.join(root, 'projects', resolved.key), files: projectFiles(home, project, { promote: config.promote_user_notes !== false, slots: accepted.filter((s) => s.harness === 'claude-code') }), base: project }]
+      ? [{ name: 'project', ...resolved, storeDir: path.join(root, 'projects', resolved.key), files: projectFiles(home, project, { promote, slots: accepted.filter((s) => s.harness === 'claude-code' || (s.harness === 'codex' && s.space === MAIN)) }), base: project }]
       : []),
   ];
+}
+
+const MINUTE = 60 * 1000;
+const FOLDERS_KEPT = 1000;
+
+/**
+ * Did something that ran in a folder happen in this project? Codex keeps its notes on every project together, each
+ * naming the folder it ran in: any folder of the project, of one of its worktrees, or of another clone of the same
+ * repository. A repository inside the project is its own project.
+ * Once a folder is gone nothing tells what it was, and its path may have been used again for something else since. So
+ * this machine remembers when it last saw a folder as this project's, and what happened there later does not count.
+ * Returns { test: (folder, when it happened) => boolean, save() }.
+ */
+function projectTest(ctx) {
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
+  const [home, here] = [real(ctx.home), real(ctx.project)];
+  const url = originUrl(ctx.project);
+  const main = real(mainCheckout(ctx.project));
+  const project = projectIdentity(ctx.project);
+  const ids = new Set([project, `path:${mainCheckout(ctx.project)}`]); // before it had a remote it was known by its path
+  const now = Date.now();
+  const seen = readLocal(ctx.root, 'folders');
+  const learned = {}; // folder -> when it was seen as this project's, or null: it is something else's now
+  const last = (from) => (Object.hasOwn(seen, from) && seen[from] && ids.has(seen[from].project) ? Date.parse(seen[from].at) : 0);
+  const saw = (from) => { if (!(now - last(from) < 5 * MINUTE)) learned[from] = { project, at: new Date(now).toISOString() }; };
+  saw(here);
+  const answers = new Map();
+  /** Until when what happened in this folder is this project's, in milliseconds: 0 never, Infinity to this day. */
+  const until = (folder) => {
+    const dir = folder === '~' || folder.startsWith('~/') ? path.join(ctx.home, folder.slice(1)) : folder;
+    if (!path.isAbsolute(dir)) return 0;
+    const from = real(path.resolve(dir));
+    if (!exists(from)) return last(from) && last(from) + 10 * MINUTE; // it is noted every few minutes at most
+    const found = findProject(from, home);
+    const ours = found ? real(mainCheckout(found)) === main || (!!url && originUrl(found) === url) : from === here || from.startsWith(here + path.sep);
+    if (ours) saw(from);
+    else if (last(from)) learned[from] = null;
+    return ours ? Infinity : 0;
+  };
+  return {
+    test(folder, when) {
+      if (!answers.has(folder)) answers.set(folder, until(folder));
+      const end = answers.get(folder);
+      return end === Infinity || when <= end; // of a folder that is gone, only what says when it happened
+    },
+    save() {
+      if (!Object.keys(learned).length) return;
+      try {
+        const all = Object.entries({ ...readLocal(ctx.root, 'folders'), ...learned }).filter(([, v]) => v && v.at);
+        writeLocal(ctx.root, 'folders', Object.fromEntries(all.sort((x, y) => String(y[1].at).localeCompare(String(x[1].at))).slice(0, FOLDERS_KEPT)));
+      } catch { /* learned again next time */ }
+    },
+  };
 }
 
 export function context({ cwd = process.cwd(), env = process.env } = {}) {
@@ -371,12 +429,12 @@ const EMPTY_RECHECK_MS = 200;
  * that moment would be a loss. Such a file is looked at again a moment later: if it has text by then, it and its
  * rules are left alone on this sync; if it is still empty, the person emptied it. Returns the files to leave alone.
  */
-function suddenlyEmpty(store, origin, readFrom) {
+function suddenlyEmpty(store, origins, readFrom) {
   const hold = new Set();
   const empty = [...readFrom].filter(([shown, file]) => {
     const text = readText(file);
     return text !== null && !text.trim() &&
-      [...store.entries.values()].some((e) => ['active', 'flagged'].includes(e.status) && e.origin === origin && e.source_file === shown);
+      [...store.entries.values()].some((e) => ['active', 'flagged'].includes(e.status) && origins.includes(e.origin) && e.source_file === shown);
   });
   if (!empty.length) return hold;
   sleep(EMPTY_RECHECK_MS);
@@ -425,8 +483,10 @@ export function syncScope(ctx, scope, opts = {}) {
   const originOf = (checkout) => createHash('sha256').update(`${machine}|${checkout}`).digest('hex').slice(0, 8);
   const worktree = scope.name === 'project' && mainCheckout(ctx.project) !== ctx.project;
   const origin = originOf(scope.name === 'project' ? mainCheckout(ctx.project) : '');
+  // Codex's own notes are this machine's, not a checkout's: every clone of a project here reads the same ones.
+  const shared = originOf('');
   // Earlier versions recorded a worktree by its own path; what one of this checkout's worktrees imported is this checkout's too.
-  const ours = new Set([origin, ...(scope.name === 'project' ? worktreesOf(ctx.project).map(originOf) : [])]);
+  const ours = new Set([origin, shared, ...(scope.name === 'project' ? worktreesOf(ctx.project).map(originOf) : [])]);
   const seenAt = new Map(); // id -> the first file it was really read from this run
   const inFile = new Map(); // file as recorded in source_file -> ids found in it this run
   const dirsRead = new Set();
@@ -451,11 +511,11 @@ export function syncScope(ctx, scope, opts = {}) {
   const local = {};
   const recordedAs = new Map(); // file -> what recorded() said, asked for every memory read from it
   const recorded = (f, file) => {
-    if (!recordedAs.has(file)) recordedAs.set(file, recordedOnce(file));
+    if (!recordedAs.has(file)) recordedAs.set(file, recordedOnce(f, file));
     return recordedAs.get(file);
   };
-  const recordedOnce = (file) => {
-    const shown = display(ctx, file);
+  const recordedOnce = (f, file) => {
+    const shown = display(f.reader ? { ...ctx, project: null } : ctx, file);
     const label = hidePath(shown);
     if (label !== shown && sources[label] !== shown) local[label] = shown;
     return label;
@@ -473,14 +533,20 @@ export function syncScope(ctx, scope, opts = {}) {
     return (text) => { const e = store.entries.get(idOf(text)); return !!e && e.source_file !== here; };
   };
 
+  const inProject = scope.name === 'project' ? projectTest(ctx) : undefined;
+  const back = []; // withdrawn earlier, and said again now
+  const forgottenSessions = new Set(store.byStatus('forgotten').filter((e) => e.kind === SESSION).map((e) => sessionOf(e.source_file)));
+
   // 1. Read.
   for (const f of scope.files) {
     if (f.mode === 'owned') continue;
+    if (f.unknown) { if (f.unknown !== true) report.skipped.push({ file: f, error: f.unknown }); continue; } // nothing can be told from it, so nothing it taught is withdrawn
+    if (f.idle) { missing.add(recorded(f, f.path)); continue; }
     let found;
     // One odd file (unreadable, a folder where a file should be) must not stop everything else.
-    try { found = readMemories(f, { project: scope.name === 'project' ? ctx.project : null, home: ctx.home, worktree, known: knownIn(f) }); }
+    try { found = f.reader ? f.reader(f, { inProject: inProject && inProject.test, read: readGuidance }) : readMemories(f, { project: scope.name === 'project' ? ctx.project : null, home: ctx.home, worktree, known: knownIn(f) }); }
     catch (err) { report.skipped.push({ file: f, error: err.message }); continue; }
-    if (!exists(f.path)) missing.add(recorded(f, f.path));
+    if (absent(f.path)) missing.add(recorded(f, f.path));
     for (const k of found.skipped) { unread.add(k.path); report.skipped.push({ file: { ...f, path: k.path }, error: k.error }); }
     for (const file of found.superseded) superseded.add(display(ctx, file));
     // A "private" file that is in fact committed to the repository is repository content, not this user's own note.
@@ -490,10 +556,12 @@ export function syncScope(ctx, scope, opts = {}) {
     for (const file of found.stale) report.stale.push(display(ctx, file));
     for (const m of found) {
       const id = idOf(m.text);
+      // What an agent wrote for itself is still the agent's when the user lists its folder as a source (extra_sources).
+      const own = !!f.reader || (f.harness === 'extra' && agentsMemory(m.file));
       if (!f.foreign) { knows(f.harness).add(id); if (f.profile) knowsBy(f.profile).add(id); }
       if (m.imported || m.knownOnly) continue;
-      inFile.get(recorded(f, m.file)).add(id);
-      if (!seenAt.has(id)) seenAt.set(id, { file: recorded(f, m.file), harness: f.harness });
+      if (inFile.has(recorded(f, m.file))) inFile.get(recorded(f, m.file)).add(id); // a file understood only in part is not listed there
+      if (!seenAt.has(id) || (seenAt.get(id).own && !own)) seenAt.set(id, { file: recorded(f, m.file), harness: f.harness, own });
       if (f.foreign && !store.entries.has(id)) {
         const earlier = earlierCopy(id);
         if (earlier) {
@@ -502,40 +570,49 @@ export function syncScope(ctx, scope, opts = {}) {
           (report.moved = report.moved || []).push(earlier);
         }
       }
-      const { entry, isNew } = store.add({
-        text: m.text, source: f.harness, sourceFile: recorded(f, m.file), section: m.section, title: m.title || '', kind: m.kind || '', personal, origin, now: new Date(now.getTime() + seq++),
+      // A session carried on since the user forgot its note is summed up again in other words. It stays forgotten.
+      if (m.kind === SESSION && !store.entries.has(id) && forgottenSessions.has(sessionOf(recorded(f, m.file)))) continue;
+      const { entry, isNew, revived } = store.add({
+        text: m.text, source: f.harness, sourceFile: recorded(f, m.file), section: m.section, title: m.title || '', kind: m.kind || '', personal: personal || own, origin: f.reader ? shared : origin, agentsOwn: own,
+        now: new Date(m.when ? Math.min(m.when, now.getTime()) : now.getTime() + seq++), // a past session is as old as it is
       });
       if (!entry) continue; // its store file is unreadable: leave that memory alone this run
       if (isNew) (entry.status === 'quarantined' ? report.quarantined : report.imported).push(entry);
+      else if (revived) back.push(entry);
       else if (entry.personal && !personal && entry.source_file === recorded(f, m.file)) { entry.personal = false; store.save(entry); }
+      // An agent had noted it for itself, and now the user's own file says it too: it is the user's rule.
+      else if (isAgentsOwn(entry) && !own) store.claim(entry, { source: f.harness, source_file: recorded(f, m.file), origin, personal });
       // Recorded by an earlier version with the folder's real name: it is renamed.
       if (entry.source_file === display(ctx, m.file) && recorded(f, m.file) !== entry.source_file) { entry.source_file = recorded(f, m.file); store.save(entry); }
     }
   }
+  if (!dryRun && inProject) inProject.save();
   if (!dryRun && Object.keys(local).length) { try { writeLocal(ctx.root, 'sources', { ...readLocal(ctx.root, 'sources'), ...local }); } catch { /* only --clean needs it */ } }
 
-  // Forgotten (on another machine, perhaps) but still written in a file a harness here reads.
-  report.stillWritten = store.byStatus('forgotten').filter((e) => seenAt.has(e.id)).map((e) => ({ entry: e, ...seenAt.get(e.id) }));
+  // Forgotten (on another machine, perhaps) but still written in a file a harness here reads. Codex's own notes are
+  // left out: nobody can take a line out of those for good but Codex.
+  report.stillWritten = store.byStatus('forgotten').filter((e) => seenAt.has(e.id) && !seenAt.get(e.id).own).map((e) => ({ entry: e, ...seenAt.get(e.id) }));
 
   // A memory whose own source no longer says it is withdrawn: the line was edited or deleted, or
   // the note file is gone. Its replacement, if there is one, was imported above as a new memory.
   // One a person pinned or set to on demand stays: they decided about it, and may have deleted
   // the line on purpose so that its harness stops loading it every time.
   report.retired = [];
-  const emptied = suddenlyEmpty(store, origin, readFrom);
+  const emptied = suddenlyEmpty(store, [origin, shared], readFrom);
   for (const e of store.entries.values()) {
-    if (!['active', 'flagged'].includes(e.status) || e.pinned || e.on_demand || !e.origin || !ours.has(e.origin) || !e.source_file) continue;
+    if (!['active', 'flagged'].includes(e.status) || !e.origin || !ours.has(e.origin) || !e.source_file) continue;
     if (emptied.has(e.source_file)) continue;
     // A worktree reads the repository's files as of its own branch; only the main checkout withdraws what they said.
     if (worktree && !e.source_file.startsWith('~/') && !path.isAbsolute(e.source_file)) continue;
     const ids = inFile.get(e.source_file);
     const gone = ids ? !ids.has(e.id)
       : [...missing].some((m) => e.source_file === m || e.source_file.startsWith(m + '/')) ||
-        (dirsRead.has(path.posix.dirname(e.source_file)) && !exists(realPath(e.source_file)));
+        (dirsRead.has(path.posix.dirname(e.source_file)) && absent(realPath(e.source_file)));
     if (!gone) continue;
     // Still written somewhere else (the file was renamed, or one of two copies was removed): follow it there.
     const elsewhere = seenAt.get(e.id);
-    if (elsewhere) { e.source_file = elsewhere.file; e.source = elsewhere.harness; store.save(e); continue; }
+    if (elsewhere) { e.source_file = elsewhere.file; e.source = elsewhere.harness; if (elsewhere.own) Object.assign(e, { agents_own: true, personal: true }); store.save(e); continue; }
+    if (e.pinned || e.on_demand) continue;
     store.retire(e);
     report.retired.push(e);
   }
@@ -558,24 +635,33 @@ export function syncScope(ctx, scope, opts = {}) {
   const commit = scope.name === 'project' ? staleFiles(ctx.project).commit : '';
   const cached = commit ? readLocal(ctx.root, 'paths')[ctx.project] : null;
   if (commit) verdicts = cached && cached.commit === commit ? { ...cached.verdicts } : {};
-  report.flagged = applyFlags(store, { fresh: report.imported, project: scope.name === 'project' ? ctx.project : null, verdicts });
+  report.flagged = applyFlags(store, { fresh: [...report.imported, ...back], project: scope.name === 'project' ? ctx.project : null, verdicts, quick: opts.quick });
   if (verdicts && !dryRun && JSON.stringify(verdicts) !== JSON.stringify(cached && cached.commit === commit ? cached.verdicts : {})) {
     try { writeLocal(ctx.root, 'paths', { ...readLocal(ctx.root, 'paths'), [ctx.project]: { commit, verdicts } }); } catch { /* only a cache */ }
   }
   const review = store.reviewItems();
-  const topics = [...new Set(review.filter((i) => i.kind !== 'injection').map((i) => topicOf(i.entries[0])).filter(Boolean))].slice(0, 3);
+  const topicsOf = (items) => [...new Set(items.filter((i) => i.kind !== 'injection').map((i) => topicOf(i.entries[0])).filter(Boolean))].slice(0, 3);
   report.review = review.length; // everything held back
   // What still needs the user: items they said "later" to are held back but are not asked about until the week is up.
-  report.due = review.filter((i) => !i.entries.some((e) => e.snoozed && Date.parse(e.snoozed) > now.getTime())).length;
-  report.topics = topics;
+  const dueOf = (items) => items.filter((i) => !i.entries.some((e) => e.snoozed && Date.parse(e.snoozed) > now.getTime())).length;
+  report.due = dueOf(review);
+  // The same, as a session kept separate may hear it (see reportFor in cli-output.js).
+  const shown = review.filter((i) => !i.entries.some(isAgentsOwn));
+  report.apart = { review: shown.length, due: dueOf(shown) };
 
   // 3. Write, within the size budget.
   const active = store.byStatus('active');
+  // A note about a past session is told when a session starts, and found by searching. It is no rule, so it is not
+  // loaded into every conversation, unless a person pinned it.
+  const rules = active.filter((e) => e.kind !== SESSION || e.pinned);
   const usage = readLocal(ctx.root, 'usage');
   const budget = Number(ctx.config.budget_lines) > 0 ? Number(ctx.config.budget_lines) : DEFAULTS.budget_lines;
   const where = display(ctx, scope.storeDir);
   // Files committed to the repository are left alone unless this project is switched on.
   const mayWriteCommitted = scope.name !== 'project' || opts.writeProject || writesProject(ctx.config, scope.key);
+  // A project's files are read by every account that works there. Where one is kept separate, what an agent wrote for
+  // itself in another is not put in them: the accounts it may reach are told at session start.
+  const apart = scope.name === 'project' && ctx.accounts.spaces.length > 0;
   const done = new Set();
   const created = new Set(); // files this run creates (also tracked in a dry run)
   const there = (p) => exists(p) || created.has(p);
@@ -612,7 +698,7 @@ export function syncScope(ctx, scope, opts = {}) {
     if (f.readsAgentsMd) for (const id of [...knows('agents-md'), ...agentsMd]) has.add(id);
     const committed = scope.name === 'project' && !isIgnored(f.path);
     if (committed && !mayWriteCommitted) {
-      if (active.some((e) => !has.has(e.id) && !e.personal)) report.untouched.push(f);
+      if (rules.some((e) => !has.has(e.id) && !e.personal)) report.untouched.push(f);
       // The one exception: where cloud notes are switched on, an existing guidance file carries the line that points to them.
       if (pointTo && f.mode === 'block' && present) {
         const before = readGuidance(f.path);
@@ -626,8 +712,8 @@ export function syncScope(ctx, scope, opts = {}) {
       continue;
     }
     const shareable = !committed || share;
-    const entries = active.filter((e) => !has.has(e.id) && (shareable || !e.personal) && !superseded.has(e.source_file));
-    report.withheld = Math.max(report.withheld, active.filter((e) => !has.has(e.id) && e.personal && !shareable).length);
+    const entries = rules.filter((e) => !has.has(e.id) && (shareable || !e.personal) && !(isAgentsOwn(e) && (committed || apart)) && !superseded.has(e.source_file));
+    report.withheld = Math.max(report.withheld, rules.filter((e) => !has.has(e.id) && e.personal && !isAgentsOwn(e) && !shareable).length);
     if (f.harness === 'agents-md') agentsMd = new Set(entries.map((e) => e.id));
     if (!entries.length && !present) continue; // never create a file just to say something is under review
 
@@ -638,8 +724,11 @@ export function syncScope(ctx, scope, opts = {}) {
     // What a person set to on demand is mentioned in a block that is there anyway. It never adds a block of its own:
     // deleting a line from a file after setting it aside should leave that file shorter, not longer.
     const overflow = onDemand.some((e) => !e.on_demand);
-    const more = loaded.length || overflow || review.length || pointer ? onDemand.length : 0;
-    const block = renderBlock(loaded, { more, where, review: review.length, topics, pointer });
+    // A file the team shares does not say what a private memory under review is about, nor that there is one. Nor does
+    // one that accounts kept apart both read say it of what an agent wrote for itself in one of them.
+    const open = review.filter((i) => !i.entries.some((e) => (committed && e.personal) || (apart && isAgentsOwn(e))));
+    const more = loaded.length || overflow || (!committed && open.length) || pointer ? onDemand.length : 0;
+    const block = renderBlock(loaded, { more, where, review: open.length, topics: topicsOf(open), pointer });
     let after;
     if (f.mode === 'owned') after = block ? f.header + '\n' + block + '\n' : '';
     else after = applyBlock(before, block, { known });
@@ -665,7 +754,7 @@ export function syncScope(ctx, scope, opts = {}) {
     }
   }
   if (cloud) {
-    let preferences = cloudSetting(ctx, scope).cloud_preferences ? new Store(ctx.scopes[0].storeDir).byStatus('active').filter((e) => !e.no_cloud) : [];
+    let preferences = cloudSetting(ctx, scope).cloud_preferences ? new Store(ctx.scopes[0].storeDir).byStatus('active').filter((e) => !e.no_cloud && !isAgentsOwn(e)) : [];
     const guard = [];
     // A branch on a public repository is public: the owner's general preferences stay off it, whatever was asked.
     // One that cannot be told apart from a public one is treated as public.
@@ -676,14 +765,14 @@ export function syncScope(ctx, scope, opts = {}) {
     }
     const pushed = pulled
       ? cloudPush(ctx, scope, store, pulled, { dryRun, preferences })
-      : { published: store.byStatus('active').filter((e) => isPrivateNote(e) && !e.no_cloud).length, changed: false, warnings: [] };
+      : { published: store.byStatus('active').filter((e) => isPrivateNote(e) && !e.no_cloud && !isAgentsOwn(e)).length, changed: false, warnings: [] };
     report.cloud = { branch: cloudBranch(ctx.config), ...pushed, live: !!(pulled && pulled.reachable && !pushed.warnings.length), warnings: [...(pulled ? pulled.warnings : []), ...guard, ...pushed.warnings] };
   }
   // The store's own index of what is in circulation, for anything kept on demand. Rewritten only when it changes.
   if (!dryRun && exists(scope.storeDir)) {
     try {
       const file = path.join(scope.storeDir, 'INDEX.md');
-      const text = storeIndex(store.byStatus('active'));
+      const text = storeIndex(store.byStatus('active').filter((e) => !(apart && isAgentsOwn(e)))); // any session may be pointed to it
       if (text !== (readText(file) || '')) { if (text) writeFileAtomic(file, text); else fs.rmSync(file, { force: true }); }
     } catch { /* the index is a convenience */ }
   }

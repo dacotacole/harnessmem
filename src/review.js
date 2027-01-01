@@ -1,13 +1,14 @@
 // Settling what is held for review: shared by the command line, the session hooks
 // and the MCP server.
 import path from 'node:path';
-import { Store, screen } from './store.js';
+import { Store, screen, SESSION, isAgentsOwn } from './store.js';
+import { storeFor } from './accounts.js';
 import { idOf } from './parse.js';
 import { lint } from './lint.js';
 import { REMIND_DAYS } from './tidy.js';
 import { HARNESSES } from './adapters.js';
 import { readLocal, writeLocal } from './config.js';
-import { findSource, describeSource, removeSource, shownSource, READ_ONLY_NOTE } from './source.js';
+import { findSource, describeSource, removeSource, shownSource, agentKeeps, READ_ONLY_NOTE } from './source.js';
 
 const SNOOZE_DAYS = 7;
 
@@ -69,6 +70,9 @@ function decide(root, store, entry, action, extra) {
   const was = entry.status;
   const partner = entry.flag === 'conflict' ? store.entries.get(entry.flag_with) : null;
   const pair = was === 'flagged' && partner && partner.status === 'flagged';
+  // A session kept separate does not decide over what it may not be shown.
+  const unseen = pair && store.hidden(partner) ? partner : action === 'keep' ? wonOver(store, entry) : null;
+  if (unseen && store.hidden(unseen) && action !== 'forget' && action !== 'later') throw new Error(`${entry.id} contradicts a memory that this account is not shown, so the user decides about the two with \`harnessmem review\` in a terminal of their own`);
 
   if (action === 'forget') {
     // Nothing to decide twice: the line may still be in a file, so it is returned for --clean, but nothing is counted.
@@ -132,7 +136,7 @@ function decide(root, store, entry, action, extra) {
     }
     const gone = pair ? [entry, partner] : [entry];
     for (const e of gone) store.forget(e);
-    const { entry: fresh } = store.add({ text, source: 'you', sourceFile: 'rewritten in review', kind: entry.kind, pinned: entry.pinned, now });
+    const { entry: fresh } = store.add({ text, source: 'you', sourceFile: 'rewritten in review', kind: entry.kind === SESSION ? '' : entry.kind, pinned: entry.pinned, personal: gone.every((e) => e.personal), agentsOwn: gone.every(isAgentsOwn), now });
     if (fresh.status === 'forgotten') releaseDropped(store, fresh, now); // the new wording matches something dropped earlier
     // What it replaced: so the replaced ones cannot come back beside it unnoticed, and their lines (one may
     // still hold a credential) can still be found in the files they came from.
@@ -148,7 +152,7 @@ function decide(root, store, entry, action, extra) {
     const target = extra.projectStore;
     if (!target) throw new Error('run this inside the project it should apply to');
     if (target.dir === store.dir) throw new Error(`${entry.id} already applies to this project only`);
-    const { entry: moved } = target.add({ text: entry.text, source: entry.source, sourceFile: entry.source_file, kind: entry.kind, pinned: entry.pinned, now });
+    const { entry: moved } = target.add({ text: entry.text, source: entry.source, sourceFile: entry.source_file, kind: entry.kind, pinned: entry.pinned, personal: entry.personal, agentsOwn: isAgentsOwn(entry), now });
     if (moved.status === 'forgotten') releaseDropped(target, moved, now);
     // Recorded as the user's decision for this project, in place of the general preference it contradicted:
     // a session in this project is told to follow it here (see projectRules), not merely given it as background.
@@ -193,7 +197,7 @@ const snoozed = (item, now) => item.entries.some((e) => e.snoozed && Date.parse(
  */
 export function waiting(ctx, now = new Date(), spaces = null) {
   return ctx.scopes.filter((s) => !spaces || s.name === 'project' || spaces.has(s.space || 'main')).flatMap((s) => {
-    const store = new Store(s.storeDir);
+    const store = storeFor(s, spaces);
     return store.reviewItems().map((item) => ({ ...item, scope: s.name, space: s.space || 'main', store, snoozed: snoozed(item, now) }));
   });
 }
@@ -214,10 +218,10 @@ export const QUESTION_TOOL = {
 function secretLines(ctx, spaces = null) {
   const secret = (e) => !!e && (e.flags || []).includes('secret');
   return ctx.scopes.filter((s) => !spaces || s.name === 'project' || spaces.has(s.space || 'main')).flatMap((s) => {
-    const store = new Store(s.storeDir);
+    const store = storeFor(s, spaces);
     // A memory reworded in review stands for the ones it replaced: their lines are where a credential may still be.
-    const replaced = (e) => (e.settled || []).filter((k) => k.startsWith('replaced:')).map((k) => store.entries.get(k.slice(9)));
-    return [...store.entries.values()]
+    const replaced = (e) => (e.settled || []).filter((k) => k.startsWith('replaced:')).map((k) => store.entries.get(k.slice(9))).filter((x) => x && !store.hidden(x));
+    return store.visible()
       .filter((e) => e.status !== 'forgotten')
       .flatMap((e) => [...(secret(e) ? [e] : []), ...replaced(e).filter(secret)])
       .map((entry) => ({ entry, hit: findSource(ctx, entry) }))
@@ -412,6 +416,7 @@ export async function walkReview(ctx, io, now = new Date()) {
  */
 export async function offerToDelete(ctx, io, e, { why = '', linesOnly = false } = {}) {
   const hit = findSource(ctx, e);
+  if (!hit && e.status === 'forgotten' && agentKeeps([e])) io.print(`   ${agentKeeps([e])}`);
   if (!hit || (linesOnly && hit.kind === 'file')) return false;
   if (hit.readOnly) { io.print(`   It is still written in ${describeSource(e, hit)}. ${READ_ONLY_NOTE}`); return false; }
   const shown = hit.text.split('\n');

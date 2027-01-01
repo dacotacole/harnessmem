@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawnGit } from './run.js';
 import { isSpecific } from './specific.js';
 import { bulletOf } from './parse.js';
+import { SESSION } from './store.js';
 
 const STOP = new Set(('a an the and or but of to in on at for with from by as is are be it this that these those ' +
   'i we you my our your me us please always never not no dont do does must should shall will can use using used ' +
@@ -176,8 +177,9 @@ function onceExisted(project, ref) {
  * existed and it can no longer be found anywhere, including relative to a subfolder
  * or on the default branch. Outside a git repository nothing is ever reported.
  * verdicts: { path: gone? } already worked out for this commit (see applyFlags); filled in as it goes.
+ * until: after this time git is asked nothing more, and a path not known yet is left for the next run.
  */
-export function missingPath(text, project, verdicts = null) {
+export function missingPath(text, project, verdicts = null, until = Infinity) {
   const found = [];
   for (const m of text.matchAll(/`([^`\n]+)`/g)) found.push({ ref: m[1], at: m.index });
   for (const m of text.replace(/`[^`\n]+`/g, (t) => ' '.repeat(t.length)).matchAll(/(?:^|[\s(])((?:\.\/)?[\w.-]+(?:\/[\w.-]+)+\/?)/g)) {
@@ -190,6 +192,7 @@ export function missingPath(text, project, verdicts = null) {
     if (/\bbranch(es)?\b[^.\n]{0,30}$/i.test(text.slice(Math.max(0, at - 40), at))) continue; // a branch name
     if (fs.existsSync(path.join(project, ref))) continue;
     if (verdicts && ref in verdicts) { if (verdicts[ref]) return ref; continue; }
+    if (Date.now() > until) continue;
     const gone = goneFromHistory(project, ref);
     if (verdicts) verdicts[ref] = gone;
     if (gone) return ref;
@@ -209,19 +212,25 @@ export function topicOf(entry) {
  * Run the checks over a store. `fresh` are the memories that just arrived; they are
  * compared with everything (and everything with everything while the store is small).
  * `verdicts`: what is known about the paths memories mention, for this commit (see missingPath);
- * with it, an unchanged checkout asks git nothing. Returns the list of newly flagged entries.
+ * with it, an unchanged checkout asks git nothing. `quick`: a session is waiting for this. Returns the list of newly flagged entries.
  */
-export function applyFlags(store, { fresh = [], project = null, verdicts = null } = {}) {
+export function applyFlags(store, { fresh = [], project = null, verdicts = null, quick = false } = {}) {
   const flagged = [];
-  const active = store.byStatus('active');
+  // Each path not met before costs a look through the repository's history. A store that names hundreds of them is
+  // worked through over several runs, so that none holds a session up.
+  const until = Date.now() + (quick ? 1000 : 5000);
+  // What was done in a past session contradicts no rule.
+  const active = store.byStatus('active').filter((e) => e.kind !== SESSION || e.pinned);
   const analyzed = new Map(active.map((e) => [e.id, analyze(e.text)]));
 
   // Flags that no longer apply lift themselves.
   for (const e of store.byStatus('flagged')) {
-    if (e.flag === 'stale' && project && !missingPath(e.text, project, verdicts)) store.release(e);
+    if (e.flag === 'stale' && project && !missingPath(e.text, project, verdicts, until) && Date.now() <= until) store.release(e);
     if (e.flag === 'conflict') {
       const other = store.entries.get(e.flag_with);
-      if (!other || other.status === 'forgotten' || other.status === 'retired') store.release(e, `conflict:${e.flag_with}`);
+      if (!other || other.status === 'forgotten') store.release(e, `conflict:${e.flag_with}`);
+      // Its source stopped saying it, which nobody decided: should it say it again, the question is open again.
+      else if (other.status === 'retired') { const { confirmed } = e; store.release(e); e.confirmed = confirmed; store.save(e); }
     }
   }
 
@@ -268,7 +277,8 @@ export function applyFlags(store, { fresh = [], project = null, verdicts = null 
 
   if (project) {
     for (const e of store.byStatus('active')) {
-      const ref = missingPath(e.text, project, verdicts);
+      if (e.kind === SESSION) continue; // a past session may well have worked on a file that is gone since
+      const ref = missingPath(e.text, project, verdicts, until);
       if (!ref || e.settled.includes(`stale:${ref}`)) continue;
       store.flag(e, 'stale', { note: ref });
       flagged.push(e);
@@ -292,6 +302,7 @@ export function selectForBudget(entries, budget, usage = {}) {
     e.pinned ? 0 : 1,
     e.on_demand ? 1 : 0,
     e.kind === 'correction' ? 0 : 1,
+    e.agents_own ? 1 : 0, // what an agent concluded by itself never crowds out what the user wrote
     specific.get(e.id) ? 0 : 1,
     -(usage[e.id] || 0),
     -(Date.parse(e.confirmed || e.created) || 0),

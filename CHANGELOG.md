@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.10.0
+
+### Added
+
+- **What Codex learns now reaches your other agents.** With Codex's own memories turned on, harnessmem reads them: your preferences go to every agent, and what it noted about a project (facts, or its latest session notes) is told to the others when a session starts there. Before, only Codex's `AGENTS.md` was read, so notes went from Claude Code to Codex and never back. There is nothing to set up. Notes that Codex imported from Claude Code are left out, Codex's files are never written, nothing from them goes into a file or branch of a repository, and a layout harnessmem does not recognise is skipped and named. If several machines share your store, update harnessmem on all of them: an older version does not know these notes apart from your own. See [Codex's own memories](docs/HARNESSES.md#codexs-own-memories).
+- **[What it touches](README.md#what-it-touches)**: what harnessmem reads, writes, sends and runs, on one screen.
+
+### Changed
+
+- Codex's session hooks have now been seen firing in real sessions, and the documentation says so. Codex also asks you to approve a new hook the next time it starts, so `/hooks` is no longer the only way.
+
+### Fixed
+
+- **The end of a Codex or Grok Build session was logged as Claude Code's** in `harnessmem hooks status`. Hooks already installed are fixed without reinstalling, so Codex does not ask you to approve them again.
+- **A contradiction could settle itself.** When one of two rules under review was gone from its file for a moment and then came back, both were loaded. Nobody had decided, so the question is now open again.
+- **A heading that reads like an instruction to an agent** was passed on in front of a harmless memory. Headings and titles are now checked like the text, and left off, those already stored included.
+- **A pinned memory follows its line** when you move that from one file to another, as the rest always did.
+- **Private memories under review** no longer count, or lend their topic, in the block of a file your team shares. A private memory put in new words or moved to one project stays private.
+- **Hundreds of memories naming paths that were never in the repository** could hold up every session start, since git was asked about each. That now has a time limit, and the next run goes on from there.
+- The same went for a line with a very long run of spaces or full stops, which is now read as fast as any other.
+
 ## 0.9.0
 
 ### Added

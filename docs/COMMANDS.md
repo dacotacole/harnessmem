@@ -104,7 +104,7 @@ Settings live in `~/.harnessmem/config.json`, which travels with the store when 
 | `projects` | `{}` | Per project, keyed by its store folder: `write`, `sync`, `cloud`, `cloud_preferences` and `cloud_preferences_public` (written by `project on`, `project sync on` and `project cloud on`), and `cloud_files`. |
 | `cloud_branch` | `"harnessmem-notes"` | The branch of a project's own repository that carries its notes for cloud sessions. harnessmem refuses a branch that holds code. |
 | `cloud_files` | `{}` | Extra files for that branch, as `{ "path": "content" }`, such as a file that stops a deploy service building it. Also settable per project. |
-| `promote_user_notes` | `true` | What Claude Code notes about you in one project is shared as a preference everywhere. `false` keeps it with the project. |
+| `promote_user_notes` | `true` | What Claude Code notes about you in one project is shared as a preference everywhere. `false` keeps it with the project, and the preferences in Codex's own memories with Codex. |
 | `extra_sources` | `[]` | Folders or files of Markdown memories to read (never write), such as `["~/brain/memory"]`. |
 | `ai_memory` | `"auto"` | Reads ai-memory's profile when it is found. A path points at another data folder; `false` turns it off. |
 | `spaces` | `{}` | Per account kept separate: `{ "work": { "sync": true } }` lets its memories travel through the remote. |

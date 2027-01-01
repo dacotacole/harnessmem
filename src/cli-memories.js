@@ -5,7 +5,7 @@ import { HARNESSES } from './adapters.js';
 import { MAIN, sessionSpace } from './accounts.js';
 import { resolve, heldWhy } from './review.js';
 import { period } from './tidy.js';
-import { findSource, describeSource, removeSource, shownSource, READ_ONLY_NOTE } from './source.js';
+import { findSource, describeSource, removeSource, shownSource, agentKeeps, READ_ONLY_NOTE } from './source.js';
 import { dim, oneLine, title, shownText, isPerson, undecidedHere, stores, findEntries, scoped, findEntry } from './cli-common.js';
 import { resync, printEntry } from './cli-output.js';
 
@@ -15,7 +15,7 @@ export function list(ctx, flags, opts) {
   if (opts.scope === 'project' && !ctx.project) throw new Error('not inside a project (no git repository or agent files here)');
   let n = 0;
   for (const { scope, space, store } of stores(ctx).filter((x) => !opts.scope || x.scope === opts.scope)) {
-    const entries = [...store.entries.values()]
+    const entries = store.visible()
       .filter((e) => flags.all || e.status === 'active')
       .sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
     if (!entries.length) continue;
@@ -109,6 +109,7 @@ export async function settle(cmd, ctx, flags, rest, opts) {
     // Running the same command again with --clean would not reach a line it has already set aside (a replaced or losing one).
     else console.log(dim(`It is still written in ${where}, so ${HARNESSES[e.source] || e.source} keeps reading it there. ${action === 'forget' ? 'Add --clean to delete that too.' : `To delete it there too: harnessmem forget ${e.id} --clean`}`));
   }
+  if (agentKeeps(forgotten)) console.log(dim(agentKeeps(forgotten)));
   if (action === 'only-here') resync(ctx, opts, 'project');
   resync(ctx, opts, scope);
   return 0;

@@ -25,7 +25,7 @@ export async function main(argv) {
   const { flags, rest, errors } = parseArgs(argv);
   const cmd = rest[0] || 'sync';
   // A hook's command line was written by harnessmem itself, and a session must start whatever it says.
-  if (cmd === 'hook') return hookEntry(rest[1] || 'start', flags.format || 'claude');
+  if (cmd === 'hook') return hookEntry(rest[1] || 'start', flags.format);
   // Started through npx, the hints below name a command that is not installed (the MCP server's output is its protocol).
   const done = cmd === 'mcp' && !rest[1] ? null : watchHints();
   try {

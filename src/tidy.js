@@ -19,7 +19,8 @@
 // through an agent the same way as at session start.
 import fs from 'node:fs';
 import path from 'node:path';
-import { Store } from './store.js';
+import { SESSION } from './store.js';
+import { storeFor } from './accounts.js';
 import { isSpecific, datedSigns } from './specific.js';
 import { HARNESSES } from './adapters.js';
 import { DEFAULTS, readLocal, writeLocal } from './config.js';
@@ -128,7 +129,7 @@ function grown(ctx, last, spaces) {
   const fresh = new Set();
   let pinned = 0;
   for (const s of ctx.scopes.filter((x) => !spaces || x.name === 'project' || spaces.has(x.space || 'main'))) {
-    const active = new Store(s.storeDir).byStatus('active');
+    const active = storeFor(s, spaces).byStatus('active').filter((e) => e.kind !== SESSION);
     for (const e of active) if (Date.parse(e.created) > Date.parse(last)) fresh.add(e.id);
     // Each scope fills its own files, so the share is the largest any one of them gives to pins.
     pinned = Math.max(pinned, active.filter((e) => e.pinned).reduce((n, e) => n + lineCost(e), 0));
@@ -182,8 +183,9 @@ export function checkupItems(ctx, { now = new Date(), reports = null, spaces = n
   const aging = [];
   const byId = new Map();
   for (const s of ctx.scopes.filter((x) => !spaces || x.name === 'project' || spaces.has(x.space || 'main'))) {
-    const store = new Store(s.storeDir);
+    const store = storeFor(s, spaces);
     for (const entry of store.byStatus('active')) {
+      if (entry.kind === SESSION && !entry.pinned) continue; // what happened in a session stays true, and newer ones replace it
       const copy = { scope: s.name, space: s.space || 'main', store, entry };
       if (byId.has(entry.id)) byId.get(entry.id).copies.push(copy);
       else byId.set(entry.id, { id: entry.id, entry, copies: [copy] });
