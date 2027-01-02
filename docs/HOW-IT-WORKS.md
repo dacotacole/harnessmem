@@ -63,9 +63,11 @@ They are private notes, not part of the repository: use them as background and p
 - Run Playwright through the wrapper script, not by hand.
 ```
 
-Short notes are given in full. Long ones are listed by their one-line description, to be read when the topic comes up. The whole briefing has a size limit; past it, the agent is pointed at the store's index instead of being handed more. A session that is resumed is not briefed a second time, and a note is not repeated to an agent that already reads it through a file of its own (Claude Code, for instance, when the project's `CLAUDE.md` imports `AGENTS.md`). `harnessmem brief --for <harness>` shows exactly what a session start would say to each one, including any question waiting for you, and marks nothing as asked; a sync reports how many notes each receives.
+Short notes are given in full. Long ones are listed by their one-line description, to be read when the topic comes up. The whole briefing has a size limit; past it, the agent is pointed at the store's index instead of being handed more. A session that is resumed is not briefed a second time (it is told only what is new in its files, below), and a note is not repeated to an agent that already reads it through a file of its own (Claude Code, for instance, when the project's `CLAUDE.md` imports `AGENTS.md`). `harnessmem brief --for <harness>` shows exactly what a session start would say to each one, including any question waiting for you, and marks nothing as asked; a sync reports how many notes each receives.
 
 The briefing carries private notes only. What is written in a repository's committed guidance files stays with those files: it crosses to other harnesses only when you switch the project on (below).
+
+An agent has usually read its files by the time the hook syncs them. So when a start writes something new into a file the agent reads (a preference into `~/.codex/AGENTS.md`, say), those lines are handed to the session too, once, up to the same size limit; past it, the agent is told to read the file.
 
 It sends one agent's notes to another, which may be a different vendor's model. If a project's notes should stay with the agent that wrote them, do not install the hooks, or drop individual notes with `harnessmem forget <id>`.
 

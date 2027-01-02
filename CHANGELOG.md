@@ -6,6 +6,7 @@
 
 - **How to trust the hooks in the Codex app.** `harnessmem hooks install` sent everyone to `/hooks`, which only Codex in the terminal has; the app takes it for a message, and its hooks were never run. It now names Settings > Hooks for the app, and `harnessmem hooks status` says so too for as long as Codex has not run the hook.
 - **`harnessmem hooks status` did not see Antigravity's runs.** It showed one from long ago, or none, while the list below it had them. Syncing was not affected.
+- **What a session start had just synced was missing from that session.** An agent reads its files before the hook writes them, so a preference or project fact that arrived with that start was first seen in the next session. The session is now told those lines too, once, within the briefing's size limit.
 
 ### Documentation
 

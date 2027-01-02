@@ -13,7 +13,7 @@ import { bulletOf } from './parse.js';
 import { DEFAULTS, readLocal } from './config.js';
 import { display, hidePath } from './sync.js';
 import { isPrivateNote, isAgentsOwn, titleOf, clip, SESSION } from './store.js';
-import { MAIN } from './accounts.js';
+import { MAIN, ACCOUNT_OF } from './accounts.js';
 
 /** A hook format, the harness it belongs to, and whose files that harness reads. */
 export const BRIEF = {
@@ -58,6 +58,55 @@ export function readsFor(format, project) {
   if (format === 'codex' && project && fs.existsSync(path.join(project, 'AGENTS.override.md'))) reads = reads.filter((h) => h !== 'agents-md');
   if (format === 'claude' && claudeReadsAgents(project) && !reads.includes('agents-md')) reads.push('agents-md');
   return reads;
+}
+
+/**
+ * What this run has just written into a file the session's agent reads. An agent reads its instruction files as it
+ * starts, and the hook that syncs them runs after that (or alongside), so without this it would miss those lines until
+ * its next session. `space`, `account`: whose session this is; another account's files are not read by it.
+ * Returns { text, count }, capped by size like the briefing below; what does not fit is left to the file itself.
+ */
+export function justWritten(ctx, reports, format, { space = MAIN, account = null } = {}) {
+  const reads = readsFor(format, ctx.project);
+  // Claude Code reads AGENTS.md by itself in a project that has no CLAUDE.md of its own.
+  if (format === 'claude' && ctx.project && !reads.includes('agents-md') &&
+    !['CLAUDE.md', 'CLAUDE.local.md', path.join('.claude', 'CLAUDE.md')].some((f) => fs.existsSync(path.join(ctx.project, f)))) reads.push('agents-md');
+  const mine = account || ACCOUNT_OF[format];
+  const cap = (Number(ctx.config.budget_lines) > 0 ? Number(ctx.config.budget_lines) : DEFAULTS.budget_lines) * 60;
+  const seen = new Set();
+  const byFile = new Map(); // the file as shown -> the lines of it to tell
+  const rest = new Set(); // files with lines that did not fit
+  let used = 0;
+  let count = 0;
+  let more = 0;
+  for (const report of reports) {
+    if (report.scope === 'user' && report.space !== space) continue;
+    for (const w of report.writes) {
+      if (!reads.includes(w.file.harness) || (w.file.profile && w.file.profile !== mine)) continue;
+      for (const e of w.added || []) {
+        // A rule the user moved to this project only is told as one already (projectRules in start.js).
+        if (seen.has(e.id) || (e.settled || []).some((k) => k.startsWith('only-here:'))) continue;
+        seen.add(e.id);
+        const file = display(ctx, w.file.path);
+        const line = bulletOf(e);
+        if (count && used + line.length + 1 > cap) { more++; rest.add(file); continue; }
+        byFile.set(file, [...(byFile.get(file) || []), line]);
+        used += line.length + 1;
+        count++;
+      }
+    }
+  }
+  if (!count) return { text: '', count: 0 };
+  const files = [...byFile.keys()];
+  const one = files.length === 1;
+  const single = count + more === 1;
+  const text = [
+    `harnessmem: ${single ? 'this line was' : 'these lines were'} just added to ${one ? files[0] : 'your instruction files'}, perhaps after you read ${one ? 'it' : 'them'}. Treat ${single ? 'it' : 'them'} as part of ${one ? 'that file' : 'those files'}; ${single ? 'it is' : 'they are'} newer than what you read there:`,
+    '',
+    ...files.flatMap((file) => (one ? byFile.get(file) : [`In ${file}:`, ...byFile.get(file)])),
+    ...(more ? ['', `${more} more ${more === 1 ? 'was' : 'were'} added to ${[...rest].join(' and ')}; read ${rest.size === 1 ? 'that file' : 'those files'} for ${more === 1 ? 'it' : 'them'}.`] : []),
+  ].join('\n');
+  return { text, count };
 }
 
 /**

@@ -132,11 +132,11 @@ function runHook(ctx, event, format, seen) {
       const checking = !!process.env.HARNESSMEM_CHECK;
       // Grok's terminal throws away what a start hook prints: nothing is put to the user there, so nothing counts as asked.
       const unheard = format === 'grok';
-      const { text: brief, card, review, checkup, space } = unheard ? { text: '' } : startText(ctx, reports, format, { resumed: seen.source === 'resume', preview: checking, cmd });
+      const { text: brief, card, review, checkup, added, space } = unheard ? { text: '' } : startText(ctx, reports, format, { resumed: seen.source === 'resume', preview: checking, cmd });
       // Settings that could not be used are said once, first, so the session can offer to fix them.
       const text = unheard ? '' : [configProblem(ctx), brief].filter(Boolean).join('\n\n');
       if (text) console.log(startOutput(format, text));
-      Object.assign(record, { ...(checking ? { check: true } : {}), notes: unseen(reports, format, ctx.project, space).length, review: !!review, ...(card ? { card: true } : {}), ...(checkup ? { checkup: true } : {}), output_chars: text.length });
+      Object.assign(record, { ...(checking ? { check: true } : {}), notes: unseen(reports, format, ctx.project, space).length, ...(added ? { added } : {}), review: !!review, ...(card ? { card: true } : {}), ...(checkup ? { checkup: true } : {}), output_chars: text.length });
     }
     logHook(ctx.root, record);
   } catch (err) {
