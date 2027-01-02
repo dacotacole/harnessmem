@@ -6,7 +6,7 @@
 $ harnessmem hooks install
 ✓ Claude Code will sync when a session starts and ends (~/.claude/settings.json)
 ✓ Codex will sync when a session starts and ends (~/.codex/hooks.json)
-  Codex skips a new hook until you approve it: it asks the next time it starts (or run /hooks there); trust the two harnessmem entries.
+  Codex skips a new hook until you trust it. In the Codex app: Settings > Hooks (or "Review hooks" by the message box). In the terminal: it asks the next time it starts, or run /hooks there. Trust the two harnessmem entries, then start a new session.
 ✓ Grok Build (Cursor) will sync when a session starts and ends (~/.cursor/hooks.json)
 ✓ Antigravity will sync when a session starts (~/.gemini/config/hooks.json)
 ```
@@ -46,7 +46,7 @@ The first time you run a sync by hand in a terminal, harnessmem offers once to i
 
 `harnessmem hooks status` shows which hooks are installed and what the most recent runs did (which project each found, how much it passed on, and whether the end-of-session sync reached the remote), which is the first place to look if an agent seems not to have been told something. `harnessmem brief --for <harness>` shows exactly what a session start would say, questions included, without marking anything as asked.
 
-- Codex runs a new hook only after you trust it: it asks the next time it starts, or run `/hooks`.
+- Codex runs a new hook only after you trust it. In the Codex app, open Settings > Hooks, or choose "Review hooks" by the message box. In the terminal, it asks the next time it starts, or run `/hooks`; the app has no such command and takes it for a message. Updating harnessmem does not change the hook, so Codex does not ask again, unless harnessmem runs through `npx`, where the hook names the version.
 - The Grok Build terminal throws away what a start hook prints, so there the hook only syncs. It runs the hooks in Claude Code's settings as well: with a hook of its own, which `hooks install` gives it, harnessmem's there does nothing; without one, such a run is logged as Grok's and asks you nothing. `hooks install grok` names the terminal, `grok-build` the app.
 - The Grok Build app may run Claude Code's hooks too; where it has harnessmem's own, that one does the work. An end hook the app was given before 0.10.0 does not say whose it is, so there the sync at the end of a session may run twice, which does no harm; `harnessmem hooks install cursor` updates it.
 - Antigravity has no session-end event, so what a session taught is picked up when the next one starts.

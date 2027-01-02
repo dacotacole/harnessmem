@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+### Fixed
+
+- **How to trust the hooks in the Codex app.** `harnessmem hooks install` sent everyone to `/hooks`, which only Codex in the terminal has; the app takes it for a message, and its hooks were never run. It now names Settings > Hooks for the app, and `harnessmem hooks status` says so too for as long as Codex has not run the hook.
+- **`harnessmem hooks status` did not see Antigravity's runs.** It showed one from long ago, or none, while the list below it had them. Syncing was not affected.
+
 ## 0.10.0
 
 ### Added

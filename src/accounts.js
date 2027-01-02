@@ -227,9 +227,15 @@ export function loadAccounts({ home, root, env = process.env, config = {}, store
   };
 }
 
+// The account of a harness that is not one of several, by hook format. Antigravity's is the Gemini CLI's folder.
+const ACCOUNT_OF = { claude: 'claude-code', codex: 'codex', antigravity: 'gemini' };
+
+/** Did this line of the hook log come from the harness `h` (see hookStatus): its one account, or the folder `h` names? */
+export const ranBy = (h, line) => line.format === h.format && (h.dir ? line.account === h.key : !line.account || line.account === (ACCOUNT_OF[h.format] || h.key));
+
 /** The slot a session is running as. `format` is the hook format; environment variables name another account's directory. */
 export function currentSlot(accounts, format, env = process.env) {
-  const harness = { claude: 'claude-code', codex: 'codex', antigravity: 'gemini' }[format];
+  const harness = ACCOUNT_OF[format];
   if (!harness) return null;
   const fam = FAMILIES[harness];
   if (fam && env[fam.env]) {

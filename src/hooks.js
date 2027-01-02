@@ -347,6 +347,9 @@ function editHooks(text, events, grouped, add, { created = false, version = fals
 // A session start does local work plus one 4-second fetch; if something hangs beyond that, the harness must not wait a minute.
 const START_TIMEOUT = 20;
 
+/** Codex skips a new hook without a word. Where it is trusted differs: its desktop app has no /hooks, and takes that for a message. */
+export const CODEX_TRUST = 'Codex skips a new hook until you trust it. In the Codex app: Settings > Hooks (or "Review hooks" by the message box). In the terminal: it asks the next time it starts, or run /hooks there. Trust the two harnessmem entries, then start a new session.';
+
 const HARNESS_HOOKS = {
   'claude-code': {
     label: 'Claude Code',
@@ -372,7 +375,7 @@ const HARNESS_HOOKS = {
     },
     // Where a person declared the hooks themselves, status must still see them.
     alsoIn: (home, dir) => [path.join(dir || path.join(home, '.codex'), 'config.toml')],
-    note: 'Codex skips a new hook until you approve it: it asks the next time it starts (or run /hooks there); trust the two harnessmem entries.',
+    note: CODEX_TRUST,
     // Codex allows an end hook 3s at most; ours hands off to the background at once.
     edit: (text, cmd, opts) => editHooks(text, ['SessionStart', 'SessionEnd'], true, cmd && {
       SessionStart: { type: 'command', command: `${cmd} hook start --format codex`, timeout: START_TIMEOUT },

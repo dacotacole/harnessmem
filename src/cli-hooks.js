@@ -4,10 +4,11 @@ import path from 'node:path';
 import { display } from './sync.js';
 import { settingsFile } from './t3.js';
 import { readLocal } from './config.js';
-import { installHooks, uninstallHooks, uninstallPlan, checkHooks, hookCommand, hookStatus, readHookLog, pruneCopies, hookFiles, HOOK_HARNESSES } from './hooks.js';
+import { installHooks, uninstallHooks, uninstallPlan, checkHooks, hookCommand, hookStatus, readHookLog, pruneCopies, hookFiles, HOOK_HARNESSES, CODEX_TRUST } from './hooks.js';
 import { declineHooks } from './firstrun.js';
 import { hookNames } from './cli-args.js';
 import { dim, green, yellow, oneLine, hookDirs } from './cli-common.js';
+import { ranBy } from './accounts.js';
 
 /** Does a hook command run a copy of harnessmem kept in the store for npx installs (see hookCommand)? */
 const keptCopy = (cmd) => /[\\/]local[\\/]app[\\/][^\\/]+[\\/]bin[\\/]harnessmem\.js/.test(cmd);
@@ -79,14 +80,15 @@ export function hooks(ctx, rest, opts) {
     // "Installed" only means the config file is written. Whether the harness runs it shows in the log:
     // a run started by the harness itself is handed session details on stdin; one typed by hand is not.
     const all = readHookLog(ctx.root, 200);
+    const unseenHooks = [];
     for (const h of hookStatus(ctx.home, hookDirs(ctx))) {
-      const last = [...all].reverse().find((l) => l.format === h.format && l.event === 'start' && !l.check && (l.stdin_keys || []).length &&
-        (h.dir ? l.account === h.key : !l.account || l.account === h.key));
+      const last = [...all].reverse().find((l) => ranBy(h, l) && l.event === 'start' && !l.check && (l.stdin_keys || []).length);
+      if (h.installed && !last) unseenHooks.push(h);
       const ran = last ? green(`last started by ${h.label} at ${last.at.replace('T', ' ').slice(0, 16)} UTC`) : yellow(`never run by ${h.label} itself yet`);
       console.log(`${h.installed ? (last && !h.broken ? green('✓') : yellow('?')) : yellow('!')} ${h.label}: ${h.installed ? `hook installed${h.declared ? ` in ${display(ctx, h.where)}` : ''}, ${ran}` : 'not installed'}`);
       if (h.broken) console.log(yellow(`  It points at ${h.broken}, which no longer exists, so it does nothing. Run \`harnessmem hooks install\` to repair it.`));
+      else if (h.installed && !last && h.harness === 'codex') console.log(dim(`  ${CODEX_TRUST}`));
     }
-    const unseenHooks = hookStatus(ctx.home, hookDirs(ctx)).filter((h) => h.installed && !all.some((l) => l.format === h.format && l.event === 'start' && !l.check && (l.stdin_keys || []).length));
     if (unseenHooks.length) console.log(dim(`\nA hook is only proven when the app itself runs it. Start a new session in ${unseenHooks.map((h) => h.label).join(' and ')}, then run this again. \`harnessmem hooks check\` shows meanwhile that each entry works.`));
     const log = readHookLog(ctx.root);
     if (!log.length) console.log(dim('\nNo hook has run yet on this machine.'));

@@ -275,6 +275,48 @@ test('only session details handed over as an object count as the app having run 
   assert.match(s.run(['hooks', 'status']).stdout, /never run by Claude Code itself yet/);
 });
 
+test('hooks status knows a run of each harness as its own, in the folder it ran for', () => {
+  const s = home({ '.claude/.keep': '', '.codex/.keep': '', '.cursor/.keep': '', '.grok/.keep': '', '.gemini/config/.keep': '', '.gemini/antigravity-cli/.keep': '', 'proj/.git/HEAD': '' });
+  s.run(['hooks', 'install']);
+  const cwd = path.join(s.home, 'proj');
+  const lines = () => s.run(['hooks', 'status'], { cwd: 'proj' }).stdout.split('\n\n')[0].split('\n').filter((l) => /hook installed/.test(l));
+  assert.equal(lines().filter((l) => l.startsWith('?')).length, 5);
+  const payload = { claude: { session_id: 'x', cwd }, codex: { session_id: 'x', cwd }, cursor: { conversation_id: 'x', workspace_roots: [cwd] }, grok: { sessionId: 'x', cwd }, antigravity: { conversationId: 'x', cwd, workspacePaths: [cwd] } };
+  const LABEL = { claude: 'Claude Code', codex: 'Codex', cursor: 'Grok Build (Cursor)', grok: 'Grok Build terminal', antigravity: 'Antigravity' };
+  const seen = [];
+  for (const [format, input] of Object.entries(payload)) {
+    s.run(['hook', 'start', '--format', format], { cwd: 'proj', input: JSON.stringify(input) });
+    seen.push(LABEL[format]);
+    assert.deepEqual(lines().filter((l) => l.startsWith('✓')).map((l) => l.slice(2, l.indexOf(':'))).sort(), [...seen].sort(), format);
+  }
+  assert.doesNotMatch(s.run(['hooks', 'status'], { cwd: 'proj' }).stdout, /only proven when the app itself runs it/);
+});
+
+test('a run of another account is not taken for the first one\'s', () => {
+  const s = home({ '.claude/.keep': '', '.claude_work/.credentials.json': '{}', 'proj/.git/HEAD': '' });
+  s.run(['sync'], { cwd: 'proj' });
+  s.run(['account', 'share', 'claude_work'], { cwd: 'proj' });
+  s.run(['hooks', 'install'], { cwd: 'proj' });
+  s.run(['hook', 'start', '--format', 'claude'], { cwd: 'proj', input: JSON.stringify({ session_id: 'x', cwd: path.join(s.home, 'proj') }), vars: { CLAUDE_CONFIG_DIR: path.join(s.home, '.claude_work') } });
+  const out = s.run(['hooks', 'status'], { cwd: 'proj' }).stdout;
+  assert.match(out, /\? Claude Code: hook installed, never run/);
+  assert.match(out, /✓ Claude Code \(\.claude_work\): hook installed, last started/);
+  assert.match(out, /Start a new session in Claude Code, then run this again/);
+});
+
+test('where to trust Codex\'s hooks is said for its app and for the terminal, until Codex has run one', () => {
+  const s = home({ '.codex/.keep': '', '.claude/.keep': '', 'proj/.git/HEAD': '' });
+  const how = /Codex skips a new hook until you trust it\. In the Codex app: Settings > Hooks .*In the terminal: .*\/hooks/;
+  assert.match(s.run(['hooks', 'install']).stdout, how);
+  const status = s.run(['hooks', 'status']).stdout;
+  assert.match(status, how);
+  assert.ok(status.indexOf('Codex: hook installed') < status.search(how), 'under its own line');
+  s.run(['hook', 'start', '--format', 'codex'], { cwd: 'proj', input: JSON.stringify({ session_id: 'x', cwd: path.join(s.home, 'proj') }) });
+  assert.doesNotMatch(s.run(['hooks', 'status']).stdout, how);
+  s.run(['hooks', 'uninstall']);
+  assert.doesNotMatch(s.run(['hooks', 'status']).stdout, how, 'nothing to trust');
+});
+
 test('a session payload that arrives late is still read', async () => {
   const s = home({ '.claude/.keep': '', 'proj/.git/HEAD': '' });
   const child = spawn(process.execPath, [BIN, 'hook', 'start', '--format', 'claude'], { env: s.env, cwd: s.home, stdio: ['pipe', 'ignore', 'ignore'] });
