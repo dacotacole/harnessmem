@@ -99,7 +99,7 @@ export function hooks(ctx, rest, opts) {
       for (const l of log) {
         const what = l.error ? yellow(`error: ${l.error}`)
           : l.event === 'start' && l.format === 'grok' ? 'synced (this app gives a session nothing a hook prints)'
-          : l.event === 'start' ? (l.project ? `${l.notes} notes, ${l.output_chars} characters passed` : yellow('no project found, so nothing about a project was passed'))
+          : l.event === 'start' ? (l.project ? `${l.notes} notes, ${l.added ? `${l.added} just written to its files, ` : ''}${l.output_chars} characters passed` : yellow('no project found, so nothing about a project was passed'))
             : l.event === 'end-run' ? (l.remote ? yellow(`synced, but: ${oneLine(l.remote, 90)}`) : 'synced')
               : 'sync started in the background';
         console.log(`  ${l.at.replace('T', ' ').slice(0, 19)}  ${l.event.padEnd(7)} ${String(l.format).padEnd(11)} ${l.project ? folder(l.project) : dim(folder(l.cwd))}  ${what}${l.check ? dim(' (hooks check)') : ''}${l.fetch_skipped ? dim(' (remote skipped: it hung recently)') : ''}`);

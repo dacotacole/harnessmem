@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { applyFlags, selectForBudget, topicOf, lookAgain } from './flags.js';
 import * as git from './git.js';
 import { cloudOn, cloudPull, cloudPush, cloudBranch, cloudSetting, pointer, cachedVisibility, codeBranch } from './cloud.js';
-import { parseItems, stripFrontmatter, wholeNote, stripBlock, idOf, importsOf, renderBlock, applyBlock, normalize } from './parse.js';
+import { parseItems, stripFrontmatter, wholeNote, stripBlock, idOf, importsOf, renderBlock, applyBlock, normalize, bulletOf } from './parse.js';
 import { agentFolders, beingDeleted, claudeNotes, deletedHere } from './leaving.js';
 import { writeFileAtomic, markdownFiles, acquireLock, lockHolder, failureReason, testPause, sleep } from './disk.js';
 
@@ -788,6 +788,9 @@ export function syncScope(ctx, scope, opts = {}) {
     else after = applyBlock(before, block, { known });
     // Counted as delivered only once it is in the file (or would be, in a dry run).
     const deliver = () => { for (const e of loaded) delivers(f.harness).add(e.id); };
+    // What the file did not say until now: an agent that has already read it is told (justWritten in brief.js).
+    const had = `\n${before.replace(/\r\n/g, '\n')}\n`;
+    const added = loaded.filter((e) => !had.includes(`\n${bulletOf(e)}\n`));
     // "On demand" is the user's own choice; what simply did not fit is over the budget. Output names them apart.
     const info = { file: f, count: loaded.length, overBudget: onDemand.filter((e) => !e.on_demand).length, onDemand: onDemand.filter((e) => e.on_demand).length, lines };
     if (after === before) {
@@ -797,11 +800,11 @@ export function syncScope(ctx, scope, opts = {}) {
     }
     if (after) created.add(f.path);
     // Reported once the file is written, so a file that could not be is only ever named as skipped.
-    if (dryRun) { deliver(); report.writes.push({ ...info, changed: true, created: !present }); continue; }
+    if (dryRun) { deliver(); report.writes.push({ ...info, added, changed: true, created: !present }); continue; }
     if (f.mode === 'owned' && !after) fs.rmSync(f.path, { force: true });
     else writeHarnessFile(f.path, before, f.mode === 'owned' ? () => after : (text) => applyBlock(text, block, { known }), withinProject(ctx, scope, f));
     deliver();
-    report.writes.push({ ...info, changed: true, created: !present });
+    report.writes.push({ ...info, added, changed: true, created: !present });
     } catch (err) {
       // A read-only or odd file is skipped and named; every other harness still gets its update.
       report.skipped.push({ file: f, error: failureReason(err) });

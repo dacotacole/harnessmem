@@ -186,7 +186,9 @@ test('the checkup comes early when the store has grown a lot, and says why', (t)
   const text = start(s).stdout;
   assert.match(text, /harnessmem: the user's memory checkup is due \(25 new memories since the last checkup\)\./, text);
   assert.match(text, /Write clean, readable code/);
-  assert.doesNotMatch(text, /queue is drained/, 'the new memories themselves are not asked about');
+  const [asked, added] = text.split('harnessmem: these lines were just added');
+  assert.doesNotMatch(asked, /queue is drained/, 'the new memories themselves are not asked about');
+  assert.match(added, /queue is drained/, 'they were just written into CLAUDE.md, so the session is told');
   assert.match(s.run(['status']).stdout, /the memory checkup is due \(25 new memories since the last checkup\)/);
   // Switched off, it waits for the regular checkup.
   writeLocal(root, 'checkup', { last: ago(10) });
