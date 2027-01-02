@@ -9,7 +9,7 @@
 
 ### Documentation
 
-- The session-start hooks of the Grok Build app and Antigravity have now been seen firing in real sessions, with the briefing reaching the agent. The README and docs say so.
+- The session-start hooks of the Grok Build app and Antigravity have now been seen firing in real sessions, with the briefing reaching the agent. The README and docs say so, and that Grok Build does not wait for its hook: the first message of a chat there may be answered without the briefing.
 
 ## 0.10.0
 

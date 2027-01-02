@@ -35,7 +35,7 @@ A hook process inherits its parent's environment, so a hook run by an account la
 |---|---|---|---|---|
 | Claude Code | `~/.claude/settings.json` | `SessionStart`, `SessionEnd` | Plain output is added to the conversation | https://code.claude.com/docs/en/hooks.md |
 | Codex | `~/.codex/hooks.json` | `SessionStart`, `SessionEnd` | Plain output is added as developer context. New hooks must be trusted: in the app under Settings > Hooks; in the terminal Codex asks the next time it starts, or run `/hooks`. An end hook gets 3 seconds at most. | https://learn.chatgpt.com/docs/hooks |
-| Grok Build (formerly Cursor) | `~/.cursor/hooks.json` (`"version": 1`) | `sessionStart`, `sessionEnd` | JSON: `{"additional_context": "..."}` | https://docs.grok.com/build/agents-window/hooks |
+| Grok Build (formerly Cursor) | `~/.cursor/hooks.json` (`"version": 1`) | `sessionStart`, `sessionEnd` | JSON: `{"additional_context": "..."}`. Grok Build does not wait for it, so the first message of a chat may be answered without it. | https://docs.grok.com/build/agents-window/hooks |
 | Grok Build terminal | `~/.grok/hooks/harnessmem.json` | `SessionStart`, `SessionEnd` | It does not: what a start hook prints is thrown away. The hook only syncs. It also runs the hooks in `~/.claude/settings.json`, where harnessmem's then does nothing, so that a session syncs once, and still does when Claude Code is uninstalled | https://github.com/xai-org/grok-build (user guide, chapter 10) |
 | Antigravity | `~/.gemini/config/hooks.json` | `SessionStart` (there is no session-end event) | JSON: `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}` | https://antigravity.google/docs/hooks |
 
