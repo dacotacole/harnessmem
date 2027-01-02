@@ -17,7 +17,7 @@
 - harnessmem can only keep what it has seen. Run it once, in any project, before you delete an agent's folder.
 - Antigravity's knowledge items are not read: its documentation names them, but not where or how they are kept. Nor are its `rules.json` files, which can add rules from elsewhere.
 - The Grok Build terminal cannot be told anything when a session starts. It is given your preferences as a rules file, with a line saying where the notes about each project are, and reads them if it follows that line.
-- Session hooks cover Claude Code, Codex, Grok Build (the app and the terminal) and Antigravity. Claude Code's, Codex's and the Grok Build terminal's have been seen firing in real sessions; the others pass `harnessmem hooks check` and follow each harness's documentation (see [HOOKS.md](HOOKS.md)). In a Grok Build or Antigravity session the hook may only see your user-level memory, not the project's.
+- Session hooks cover Claude Code, Codex, Grok Build (the app and the terminal) and Antigravity. Each one's start hook has been seen firing in real sessions (see [HOOKS.md](HOOKS.md)). In a Grok Build or Antigravity chat with no project folder open, the hook can only see your user-level memory. A chat that runs in an app's cloud does not run them at all (see [CLOUD.md](CLOUD.md)).
 - Claude Code's account identity comes from a file whose layout Anthropic does not document; when it cannot be read, an account is told apart by its folder.
 - T3 Code is supported through the agents it runs, not as a harness of its own: its provider-instance settings are searched for account folders, not parsed.
 - Windows paths are untested.

@@ -39,7 +39,7 @@ A hook process inherits its parent's environment, so a hook run by an account la
 | Grok Build terminal | `~/.grok/hooks/harnessmem.json` | `SessionStart`, `SessionEnd` | It does not: what a start hook prints is thrown away. The hook only syncs. It also runs the hooks in `~/.claude/settings.json`, where harnessmem's then does nothing, so that a session syncs once, and still does when Claude Code is uninstalled | https://github.com/xai-org/grok-build (user guide, chapter 10) |
 | Antigravity | `~/.gemini/config/hooks.json` | `SessionStart` (there is no session-end event) | JSON: `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}` | https://antigravity.google/docs/hooks |
 
-Which of these has been seen firing in a real session, and how to check on your own machine, is in [HOOKS.md](HOOKS.md). As of this writing Claude Code's, Codex's and the Grok Build terminal's have; the others are written from the documentation above and pass `harnessmem hooks check`.
+Which of these has been seen firing in a real session, and how to check on your own machine, is in [HOOKS.md](HOOKS.md). As of this writing each one's start hook has.
 
 End hooks hand the sync to a background process and return at once, because harnesses allow them between one and three seconds.
 

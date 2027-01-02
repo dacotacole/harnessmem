@@ -43,9 +43,9 @@ Passwords, keys and tokens it recognises are removed before anything is stored. 
 |---|---|---|
 | Claude Code | `CLAUDE.md`, `.claude/rules/`, and the private auto-memory it writes itself | Seen firing in real sessions |
 | Codex | `AGENTS.md`; also reads the memories it writes itself, when you have them on | Seen firing in real sessions |
-| Grok Build (formerly Cursor) | `.cursor/rules/`, `AGENTS.md`; its session hook also brings your preferences | Passes `hooks check`; not yet seen in a real session |
+| Grok Build (formerly Cursor) | `.cursor/rules/`, `AGENTS.md`; its session hook also brings your preferences | Seen firing in real sessions |
 | Grok Build terminal | `.grok/rules/`, `AGENTS.md`; also reads the memories it writes itself, when you have them on | Seen firing in real sessions; it syncs, but this app shows a session nothing a hook prints |
-| Antigravity / Gemini CLI | `GEMINI.md`, `AGENTS.md`, and the rules Antigravity saves with `/learn` | Antigravity: passes `hooks check`; not yet seen in a real session |
+| Antigravity / Gemini CLI | `GEMINI.md`, `AGENTS.md`, and the rules Antigravity saves with `/learn` | Antigravity: seen firing in real sessions |
 | opencode, GitHub Copilot, Windsurf, Cline | Their rule files and `AGENTS.md` | None: their files are updated when you sync, or when another harness's hook does |
 | T3 Code | Nothing of its own: it runs the agents above, which are covered | Through the agents it runs |
 
@@ -57,7 +57,7 @@ Every file it reads and writes for each harness is in [docs/HARNESSES.md](docs/H
 - **Conflicts held back from every agent.** When "Use pnpm" meets "Use npm", both are taken out of every harness's block until you decide, and agents are told the topic is open so they ask instead of guessing.
 - **Nothing lost when you switch.** Uninstall an agent, or delete its folder, and what it learned stays with the others. That includes what Claude Code noted about projects you have not opened since you installed harnessmem. [How](docs/HOW-IT-WORKS.md#leaving-an-agent).
 - **A line budget.** Each harness gets at most 40 lines (a long line counts as several), filled first with pins, corrections and what only you know: your tools, paths and commands. The rest is not loaded, and stays one search away.
-- **Questions where you already are.** With hooks installed, the agent puts conflicts and the 90-day memory checkup to you in its own question pop-up, and runs the command that records your answer. That needs a hook that runs; Claude Code's and Codex's have been seen running in real sessions so far. Without one, `harnessmem review` and `harnessmem tidy` ask you in the terminal: type a number or letter and press Enter.
+- **Questions where you already are.** With hooks installed, the agent puts conflicts and the 90-day memory checkup to you in its own question pop-up, and runs the command that records your answer. That needs a hook that runs and is heard: Claude Code's, Codex's, the Grok Build app's and Antigravity's are. Without one, `harnessmem review` and `harnessmem tidy` ask you in the terminal: type a number or letter and press Enter.
 
 Several accounts, a git remote between machines, cloud sessions, the MCP server and T3 Code do nothing until you turn them on.
 
@@ -116,7 +116,7 @@ If every tool you use reads one committed file, do that. You do not need harness
 ## What to know before you rely on it
 
 - The conflict check compares wording, not meaning: it catches direct contradictions between short statements. Subtler ones are caught only when an agent notices and reports them.
-- Claude Code's, Codex's and the Grok Build terminal's session hooks have been seen firing in real sessions. The others are written from each harness's documentation and pass `harnessmem hooks check`.
+- Every harness's session-start hook has been seen firing in real sessions. An app can change how it runs hooks; `harnessmem hooks status` shows whether yours still do. A chat that runs in an app's cloud does not run the hooks on your computer (see [docs/CLOUD.md](docs/CLOUD.md)).
 - Codex's and the Grok Build terminal's own memories are off until you turn them on there, and each writes them some time after a session. Until then there is nothing of their own for harnessmem to pass on.
 - It syncs instructions and memories, not skills, commands or hooks. Antigravity's knowledge items are not read: where and how it keeps them is not documented.
 - Windows paths are untested.
